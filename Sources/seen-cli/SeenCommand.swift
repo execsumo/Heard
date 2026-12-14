@@ -52,7 +52,7 @@ struct Health: AsyncParsableCommand {
             let res = try await client.health()
             print(res)
         } catch {
-            print("Seen isn't running — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
+            print("Can't reach Heard — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
             throw ExitCode.failure
         }
     }
@@ -72,7 +72,7 @@ struct Targets: AsyncParsableCommand {
             d = try await client.displays()
             a = try await client.apps()
         } catch {
-            print("Seen isn't running — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
+            print("Can't reach Heard — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
             throw ExitCode.failure
         }
         
@@ -134,7 +134,7 @@ struct Capture: AsyncParsableCommand {
                 }
             }
         } catch {
-            print("Seen isn't running — open Heard and turn on Screen in Settings (or error: \(error))")
+            print("Can't reach Heard — open Heard and turn on Screen in Settings (or error: \(error))")
             throw ExitCode.failure
         }
     }
@@ -213,7 +213,7 @@ struct Open: AsyncParsableCommand {
         do {
             confStr = try await client.config()
         } catch {
-            print("Seen isn't running — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
+            print("Can't reach Heard — open Heard and turn on Screen in Settings (\(error.localizedDescription))")
             throw ExitCode.failure
         }
         

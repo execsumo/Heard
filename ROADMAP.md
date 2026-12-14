@@ -34,7 +34,7 @@ These represent the remaining areas of focus to clean up and stabilize:
 
 These are intentional exclusions. Do not add them without a formal spec update.
 
-- LLM integration by Heard itself (no Claude, OpenAI, or local LLMs) and cloud APIs of any kind. Heard makes no network calls; the opt-in Screen feature serves local captures to an agent the user connects, and that agent may forward them to its provider (see spec.md, Screen)
+- LLM integration by Heard itself (no Claude, OpenAI, or local LLMs) and cloud APIs of any kind. Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API; the opt-in Screen feature serves local captures to an agent the user connects, and that agent may forward them to its provider (see spec.md, Screen)
 - Google Meet support (browser-tab; no per-meeting power assertion to detect)
 - Manual app audio recording (arbitrary app target selection for meeting-style recording; Screen's per-app screen capture is separate)
 - System-wide audio capture

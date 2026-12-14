@@ -4,7 +4,7 @@
 
 Build a macOS menu bar application that automatically detects native meetings (Microsoft Teams, Zoom, Webex), records dual-source audio (app + microphone), transcribes speech on-device using CoreML models on the Apple Neural Engine, identifies speakers via diarization and persistent voice profiles, and outputs clean Markdown transcripts.
 
-Everything runs on-device. There is no cloud dependency, no LLM integration, and no external API — Heard itself makes no network or LLM calls. The one exception to "nothing leaves the process" is the opt-in **Screen** feature (see its section below): when the user enables it and connects an agent, Heard serves local screen captures to that agent over a local Unix socket. What the connected agent then does with a capture is the agent's behavior, not Heard's. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
+Everything runs on-device. There is no cloud dependency, no LLM integration, and no external API — Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM API. The one exception to "nothing leaves the process" is the opt-in **Screen** feature (see its section below): when the user enables it and connects an agent, Heard serves local screen captures to that agent over a local Unix socket. What the connected agent then does with a capture is the agent's behavior, not Heard's. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
 
 ---
 
@@ -441,7 +441,7 @@ Opt-in screen capture for coding agents, folded in from the standalone Seen app.
 - Enabling starts the socket server and registers the Screen hotkey through Heard's shared HotkeyManager. Disabling stops the server and hotkey and ends every active watch session. Enable/disable transitions are serialized so rapid toggles end in the last requested state.
 
 **Conflict with standalone Seen**
-- A running standalone Seen (`com.execsumo.seen`) owns the socket and hotkey. Heard must not take them over: it detects the app (running-application check plus workspace launch/terminate notifications), reports a conflict status, and starts Screen when Seen quits.
+- A running standalone Seen (`com.execsumo.seen`) owns the socket and hotkey. Heard must not take them over: it detects the app (KVO on `NSWorkspace.shared.runningApplications`), reports a conflict status, and starts Screen when Seen quits.
 - The socket server must not unlink a live socket: if something is accepting connections at the socket path, startup fails with a clear error and the other instance keeps working. Replacing a stale socket file left by a dead process is allowed, and stopping a server that never started must leave the file alone.
 
 **Capture**
@@ -461,7 +461,7 @@ Opt-in screen capture for coding agents, folded in from the standalone Seen app.
 - While any watch session is active, the dropdown shows an "Agent is capturing your screen" line and a stop row per session, and the menu bar icon carries a distinct badge (see Menu Bar UI) that does not hide Heard's other badges.
 
 **Privacy**
-Heard itself sends nothing anywhere and makes no network or LLM calls. Screen hands captures to agents the user has connected; such an agent may forward them to its provider. That forwarding is the connected agent's behavior, not Heard's, and every user-facing description of Screen must say so.
+Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM API. Screen hands captures to agents the user has connected; such an agent may forward them to its provider. That forwarding is the connected agent's behavior, not Heard's, and every user-facing description of Screen must say so.
 
 ---
 
@@ -471,10 +471,10 @@ Heard itself sends nothing anywhere and makes no network or LLM calls. Screen ha
 |-----------|-----------|----------|
 | Microphone | Yes | Recording local user's voice |
 | System Audio | Recommended | Capturing the meeting app's audio track |
-| Screen Recording | Optional for core features; required for Screen | Screen captures (when Screen is enabled) and window metadata diagnostics; it does not grant System Audio capture |
+| Screen Recording | Optional for core features; required for Screen captures | Screen captures (when Screen is enabled) and window metadata diagnostics; it does not grant System Audio capture |
 | Accessibility | Recommended | Teams title/roster reading and dictation text injection |
 
-The app must function with only Microphone permission for core meeting recording and transcription. Screen additionally requires Screen Recording and stays inert (no socket, hotkey, or sessions) without it; a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
+The app must function with only Microphone permission for core meeting recording and transcription. Screen can be enabled without Screen Recording, but captures fail until the permission is granted; a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
 
 On first launch, request Microphone permission. Prompt for Screen Recording when the user enables Screen or attempts a Screen feature (its purpose text covers both meeting titles and screenshots the user or their connected agents request), and for Accessibility only when a feature requires it.
 
@@ -574,7 +574,7 @@ These are the core persisted settings. Additional controls for recording, dictat
 
 ## What's Explicitly NOT in Scope
 
-- LLM integration by Heard itself (no Claude, no OpenAI, no local LLM). Screen serves local captures to an agent the user connects; Heard calls no LLM, cloud API, or network endpoint, though the connected agent may forward what it receives to its provider
+- LLM integration by Heard itself (no Claude, no OpenAI, no local LLM). Screen serves local captures to an agent the user connects; Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API, though the connected agent may forward what it receives to its provider
 - File import / batch processing of existing recordings
 - macOS notifications
 - Google Meet support (browser-tab; no per-meeting power assertion to detect)

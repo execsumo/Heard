@@ -10,7 +10,7 @@ extension SettingsView {
                 SettingsCard {
                     ToggleRow(
                         title: "Enable Screen",
-                        subtitle: "Coding agents you connect can capture your screen and read its text; captures stay on this Mac.",
+                        subtitle: "Lets coding agents you connect capture your screen and read its text. An agent may send what it receives to its provider.",
                         isOn: Binding(
                             get: { model.screen.settingsStore.settings.enabled },
                             set: { model.screen.setEnabled($0) }

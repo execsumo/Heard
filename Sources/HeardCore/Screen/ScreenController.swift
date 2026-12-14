@@ -36,7 +36,8 @@ public final class ScreenController: ObservableObject {
 
     private var hotkeyManager: HotkeyManager?
     private var applyTask: Task<Void, Never>?
-    private var workspaceObservers: [NSObjectProtocol] = []
+    private var workspaceObservation: NSKeyValueObservation?
+    private var lastKnownStandaloneSeenRunning = false
     private var didStart = false
     private var cancellables = Set<AnyCancellable>()
 
@@ -51,7 +52,7 @@ public final class ScreenController: ObservableObject {
             saveDirectoryPath: settingsStore.settings.saveDirectoryPath
         ))
         self.configBox = configBox
-        let configurationProvider = { configBox.current() }
+        let configurationProvider: @Sendable () -> CaptureConfiguration = { configBox.current() }
 
         let capturer = ScreenCaptureKitCapturer()
         self.capturer = capturer
@@ -240,7 +241,6 @@ public final class ScreenController: ObservableObject {
             } catch {
                 let message = Self.message(for: error)
                 serverStatus = .failed(message)
-                lastError = message
                 hotkeyManager?.deactivate()
             }
 
@@ -269,23 +269,20 @@ public final class ScreenController: ObservableObject {
     }
 
     private func registerWorkspaceObservers() {
-        guard workspaceObservers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        for name in [
-            NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ] {
-            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                      app.bundleIdentifier == "com.execsumo.seen"
-                else { return }
-                // The workspace observer fires on the main queue, like
-                // PermissionCenter's System Settings observer.
-                MainActor.assumeIsolated {
-                    self?.scheduleApply()
-                }
+        guard workspaceObservation == nil else { return }
+        lastKnownStandaloneSeenRunning = Self.standaloneSeenIsRunning()
+        // Standalone Seen is LSUIElement, so NSWorkspace does not post
+        // didLaunch/didTerminate for it; observe runningApplications instead.
+        // KVO does not guarantee a main-thread callback, so hop explicitly.
+        // The change only carries the inserted or removed apps, so re-query.
+        workspaceObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let isRunning = Self.standaloneSeenIsRunning()
+                guard isRunning != self.lastKnownStandaloneSeenRunning else { return }
+                self.lastKnownStandaloneSeenRunning = isRunning
+                self.scheduleApply()
             }
-            workspaceObservers.append(token)
         }
     }
 
@@ -296,9 +293,19 @@ public final class ScreenController: ObservableObject {
         case .captureCompleted(let result):
             lastCaptureAt = result.timestamp
             await refreshSessions()
-        case .captureFailed(let message):
-            lastError = message
-        case .sessionStarted, .sessionEnded:
+        case .captureFailed:
+            // Agent-originated failures (e.g. an unknown app name) are reported
+            // to the agent; human captures report their own failure in
+            // performHumanCapture. Neither belongs in lastError here.
+            break
+        case .sessionStarted(let info):
+            // A start_watch already in flight when Screen was turned off (or a
+            // conflict began) can land after stopAllSessions(); stop it here.
+            if serverStatus != .running && serverStatus != .starting {
+                try? await sessionManager.stop(id: info.id)
+            }
+            await refreshSessions()
+        case .sessionEnded:
             await refreshSessions()
         }
     }

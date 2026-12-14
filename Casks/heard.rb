@@ -5,7 +5,7 @@ cask "heard" do
 
   url "https://github.com/execsumo/heard/releases/download/v#{version}/Heard-#{version}.dmg"
   name "Heard"
-  desc "Menu bar app that auto-records and transcribes Microsoft Teams meetings on-device and gives agents screen context via screenshots and OCR"
+  desc "On-device meeting transcription and screen context for coding agents"
   homepage "https://github.com/execsumo/heard"
 
   conflicts_with cask: "seen"

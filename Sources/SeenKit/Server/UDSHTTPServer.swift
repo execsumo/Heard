@@ -23,12 +23,20 @@ extension UDSHTTPServerError: LocalizedError {
     }
 }
 
+/// Identity of the socket file a `UDSHTTPServer` listener created, used
+/// to unlink only our own file — never a successor's bound at the same
+/// path (e.g. standalone Seen's) after ours was replaced.
+private struct SocketFileIdentity: Equatable, Sendable {
+    let device: dev_t
+    let inode: ino_t
+}
+
 public actor UDSHTTPServer {
     private var listener: NWListener?
     private var socketPath: String = SeenPaths.socketPath
-    /// True only once this instance has created its listener, so `stop()`
-    /// unlinks the socket file only when this instance put it there.
-    private var ownsSocketFile = false
+    /// Recorded once the listener is `.ready`; nil for a listener that
+    /// never became ready, which therefore must not unlink anything.
+    private var socketFileIdentity: SocketFileIdentity?
     private let router: APIRouter
 
     public init(router: APIRouter) {
@@ -62,7 +70,6 @@ public actor UDSHTTPServer {
 
         let nwListener = try NWListener(using: parameters)
         self.listener = nwListener
-        ownsSocketFile = true
 
         nwListener.newConnectionHandler = { [weak self] (connection: NWConnection) in
             guard let self = self else { return }
@@ -106,12 +113,12 @@ public actor UDSHTTPServer {
                     stateHelper.resume()
                 case .failed(let error):
                     print("Heard Screen server failed with error: \(error)")
-                    // Only clear the file if nothing is accepting there now;
-                    // a failed bind must not unlink a live server's socket.
-                    let accepting = (try? Self.isAcceptingConnections(atPath: socketPath)) ?? false
-                    if !accepting {
-                        Self.removeSocket(socketPath)
-                    }
+                    // No unlink here: this handler runs on a dispatch queue
+                    // and cannot read the actor-recorded file identity, and
+                    // a listener that never reached `.ready` recorded none.
+                    // Identity-checked cleanup happens on the actor in
+                    // stop(); a stale file left by a failed bind is replaced
+                    // by the next start()'s probe.
                     stateHelper.resume(throwing: error)
                 default:
                     break
@@ -120,14 +127,28 @@ public actor UDSHTTPServer {
 
             nwListener.start(queue: DispatchQueue(label: "seen.server"))
         }
+
+        // Recorded here rather than in the state handler, which runs on a
+        // dispatch queue: after the continuation resumes we are back on
+        // the actor. Nil if the file is already gone (e.g. replaced), in
+        // which case stop() will unlink nothing.
+        socketFileIdentity = Self.identity(atPath: socketPath)
     }
 
     public func stop() {
         listener?.cancel()
         listener = nil
-        if ownsSocketFile {
+        removeSocketFileIfOwned()
+    }
+
+    /// Unlinks the socket file only if it is still the file this instance
+    /// created at `.ready`. If another process (e.g. standalone Seen)
+    /// replaced it at the same path, its file is left alone.
+    private func removeSocketFileIfOwned() {
+        guard let socketFileIdentity else { return }
+        self.socketFileIdentity = nil
+        if Self.identity(atPath: socketPath) == socketFileIdentity {
             Self.removeSocket(socketPath)
-            ownsSocketFile = false
         }
     }
 
@@ -175,6 +196,14 @@ public actor UDSHTTPServer {
             )
         }
         return connected == 0
+    }
+
+    /// Identity of the file at `path`, or nil when there is none (or it
+    /// cannot be stat'ed).
+    private static func identity(atPath path: String) -> SocketFileIdentity? {
+        var fileStat = stat()
+        guard lstat(path, &fileStat) == 0 else { return nil }
+        return SocketFileIdentity(device: fileStat.st_dev, inode: fileStat.st_ino)
     }
 
     /// Unlinks the socket file so a stopped server doesn't leave a stale

@@ -23,6 +23,8 @@ struct ScreenMenuSection: View {
 
                     if let error = controller.lastError {
                         screenErrorRow(error)
+                    } else if case .failed(let message) = controller.serverStatus {
+                        screenErrorRow(message, dismissible: false)
                     }
 
                     if hasScreenRecordingPermission {
@@ -58,6 +60,9 @@ struct ScreenMenuSection: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
                 .onAppear { loadApps() }
+                .onChange(of: hasScreenRecordingPermission) { _, granted in
+                    if granted { loadApps() }
+                }
             }
         }
     }
@@ -76,7 +81,7 @@ struct ScreenMenuSection: View {
         .overlay(Rectangle().stroke(HeardTheme.Terminal.bad.opacity(0.35), lineWidth: HeardTheme.Stroke.hairline))
     }
 
-    private func screenErrorRow(_ message: String) -> some View {
+    private func screenErrorRow(_ message: String, dismissible: Bool = true) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(HeardTheme.Terminal.bad)
@@ -86,10 +91,12 @@ struct ScreenMenuSection: View {
                 .foregroundStyle(HeardTheme.Terminal.ink)
                 .lineLimit(2)
             Spacer(minLength: 4)
-            Button("Dismiss") { controller.dismissError() }
-                .buttonStyle(.plain)
-                .font(HeardFont.mono(11, .medium))
-                .foregroundStyle(HeardTheme.Terminal.accent)
+            if dismissible {
+                Button("Dismiss") { controller.dismissError() }
+                    .buttonStyle(.plain)
+                    .font(HeardFont.mono(11, .medium))
+                    .foregroundStyle(HeardTheme.Terminal.accent)
+            }
         }
         .padding(8)
         .background(Rectangle().fill(HeardTheme.Terminal.badSoft))

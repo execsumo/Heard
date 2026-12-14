@@ -47,7 +47,7 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - Update `handoff.md` after substantial implementation work.
 - Prefer the real macOS-native path (IOKit, CoreAudio, CoreML) over cross-platform abstractions.
 - Keep the app as a single-process menu bar application.
-- Do not introduce cloud APIs, LLM integrations, or non-English transcription. Heard itself makes no network or LLM calls. Screen serves captures only over a local Unix socket to the user-connected agent, which may forward them to its provider — keep user-facing privacy wording accurate about that.
+- Do not introduce cloud APIs, LLM integrations, or non-English transcription. Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API. Screen serves captures only over a local Unix socket to the user-connected agent, which may forward them to its provider — keep user-facing privacy wording accurate about that.
 - Agent-facing Screen names are stable — do not rename them: CLI `seen`, `seen mcp`, MCP server `seen`, skill `seen`, socket `~/Library/Application Support/Seen/seen.sock`, default captures folder `~/Library/Application Support/Seen/Captures`, env `SEEN_SOCKET`, the `docs/screen/api.md` HTTP API, and all `SessionLimits` caps. The app is Heard; "Seen" survives only in those names and in the legacy-import domain `com.execsumo.seen`.
 - Screen is opt-in and off by default (first-launch legacy import excepted — see spec.md). Disabled means no socket, no hotkey, no sessions, no menu rows. A running standalone Seen owns the socket/hotkey; never take them over.
 - Keep v1 focused on post-meeting transcription. Dictation is v2 placeholder scaffolding.

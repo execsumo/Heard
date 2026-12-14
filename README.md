@@ -5,7 +5,7 @@
 <h1 align="center">Heard</h1>
 
 <p align="center">
-  <strong>Your meetings become usable notes. Heard itself sends nothing off your Mac.</strong><br/>
+  <strong>Your meetings become usable notes. Heard never uploads your audio or transcripts.</strong><br/>
   Heard is a quiet macOS menu bar app that notices Teams, Zoom, and Webex calls, captures them automatically, and turns them into clean, speaker-labeled Markdown — <em>fully on-device</em>. It also has an opt-in <a href="#screen-opt-in">Screen</a> feature that gives your coding agent screenshots and on-screen text on demand.
 </p>
 
@@ -112,7 +112,11 @@ To update later, on any device: `brew upgrade --cask heard` (or just `brew upgra
 
 **Direct download:** Grab the latest `Heard-x.x.x.dmg` from [GitHub Releases](https://github.com/execsumo/Heard/releases), open it, and drag Heard to `/Applications`.
 
-The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point, used only if you enable Screen.
+The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point, used only if you enable Screen. If you installed from the DMG or a source build instead, put it on your PATH yourself with one line — `seen setup` needs `seen` on PATH:
+
+```bash
+ln -s /Applications/Heard.app/Contents/Resources/bin/seen /usr/local/bin/seen
+```
 
 After launching, grant Microphone (always required) and Accessibility (required for dictation, recommended for richer meeting metadata). Screen Recording is required only for the Screen feature. Heard will guide you to the right System Settings pane from inside the app.
 
@@ -204,7 +208,7 @@ If the standalone Seen app (`com.execsumo.seen`) is running, it owns the socket 
 
 ### Privacy
 
-Heard itself sends nothing: captures and OCR stay on your Mac and are served only over the local socket to clients you connect. But an agent you connect receives the captures it requests, and may send them to its provider. Connect only agents you trust, and keep in mind what is on screen when you do.
+Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API: captures and OCR stay on your Mac and are served only over the local socket to clients you connect. But an agent you connect receives the captures it requests, and may send them to its provider. Connect only agents you trust, and keep in mind what is on screen when you do.
 
 ### Moving from Seen
 
@@ -350,10 +354,10 @@ Pipeline models stay unloaded during recording. Advanced → Models on Disk expo
 | Permission | Purpose | When required |
 |---|---|---|
 | Microphone | Record the local user | Always |
-| Screen Recording | Surface the Teams window title for nicer filenames; capture screens/windows for Screen | Required for Screen; recommended otherwise |
+| Screen Recording | Surface the Teams window title for nicer filenames; capture screens/windows for Screen | Required for Screen captures; recommended otherwise |
 | Accessibility | Read meeting window title & roster, inject dictation text | Required for dictation; recommended for roster-based auto-naming |
 
-Only Microphone is strictly required for the core meeting features; everything else degrades gracefully. Screen additionally requires Screen Recording and stays off without it. Permission status is shown inside the General tab (and the Screen tab for Screen Recording) with deep-links to the right System Settings pane.
+Only Microphone is strictly required for the core meeting features; everything else degrades gracefully. Screen can be turned on without Screen Recording, but captures fail until the permission is granted. Permission status is shown inside the General tab (and the Screen tab for Screen Recording) with deep-links to the right System Settings pane.
 
 ## Data
 

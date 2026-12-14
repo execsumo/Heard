@@ -125,4 +125,39 @@ let udsHTTPServerTests: [TestCase] = [
         let contents = try Data(contentsOf: URL(fileURLWithPath: socketPath))
         try expectEqual(String(data: contents, encoding: .utf8), "keep me")
     },
+
+    TestCase("UDSHTTPServer: stop() after socket replaced leaves successor serving") {
+        let (directory, socketPath) = makeTempSocketPath()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let serverA = UDSHTTPServer(router: makeRouter())
+        try await serverA.start(socketPath: socketPath)
+
+        // The socket is replaced underneath A (as standalone Seen would):
+        // A's file is deleted while its listener keeps running unnamed,
+        // then B binds a new socket file at the same path.
+        try FileManager.default.removeItem(atPath: socketPath)
+        try expect(!FileManager.default.fileExists(atPath: socketPath))
+
+        let serverB = UDSHTTPServer(router: makeRouter())
+        try await serverB.start(socketPath: socketPath)
+        let before = try await UDSAPIClient(socketPath: socketPath).health()
+        try expect(before.contains("status"), "server B should answer before A stops")
+
+        // A's stop() must not unlink B's socket file...
+        await serverA.stop()
+        try expect(
+            FileManager.default.fileExists(atPath: socketPath),
+            "A's stop() must not unlink B's socket file"
+        )
+        // ...and B keeps serving afterwards.
+        let after = try await UDSAPIClient(socketPath: socketPath).health()
+        try expect(after.contains("status"), "server B should keep serving after A stops")
+
+        await serverB.stop()
+        try expect(
+            !FileManager.default.fileExists(atPath: socketPath),
+            "B's stop() should unlink its own socket"
+        )
+    },
 ]
