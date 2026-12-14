@@ -1,0 +1,313 @@
+import AppKit
+import Combine
+import Foundation
+import SeenKit
+
+/// Liveness of the agent-facing socket server, including the two Heard-side
+/// states SeenKit's `ServerStatus` does not model: Screen switched off, and
+/// the standalone Seen app owning the socket instead.
+public enum ScreenServerStatus: Equatable, Sendable {
+    case off
+    case starting
+    case running
+    case conflict
+    case failed(String)
+}
+
+/// Composition root for Screen: builds the SeenKit services behind
+/// `ScreenSettingsStore` (Seen's `Composition`, plus live enable/disable).
+/// Nothing listens, captures, or watches for sessions until `start()` finds
+/// Screen enabled and no standalone Seen holding the socket and hotkey.
+@MainActor
+public final class ScreenController: ObservableObject {
+    @Published public private(set) var serverStatus: ScreenServerStatus = .off
+    @Published public private(set) var sessions: [SessionInfo] = []
+    @Published public private(set) var lastCaptureAt: Date?
+    @Published public var lastError: String?
+
+    public let settingsStore: ScreenSettingsStore
+
+    private let configBox: CaptureConfigBox
+    private let coordinator: any CaptureCoordinating
+    private let capturer: any ScreenCapturing
+    private let sessionManager: any SessionManaging
+    private let pipeline = PushPipeline()
+    private let server: UDSHTTPServer
+
+    private var hotkeyManager: HotkeyManager?
+    private var applyTask: Task<Void, Never>?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var didStart = false
+    private var cancellables = Set<AnyCancellable>()
+
+    /// Heard's Carbon hotkey slots: 1 dictation, 2 meeting note, 3 Screen.
+    static let hotkeyID: UInt32 = 3
+
+    public init(conflictingHotkeys: [HotkeyCombo] = []) {
+        let settingsStore = ScreenSettingsStore(conflictingHotkeys: conflictingHotkeys)
+        self.settingsStore = settingsStore
+
+        let configBox = CaptureConfigBox(CaptureConfiguration(
+            saveDirectoryPath: settingsStore.settings.saveDirectoryPath
+        ))
+        self.configBox = configBox
+        let configurationProvider = { configBox.current() }
+
+        let capturer = ScreenCaptureKitCapturer()
+        self.capturer = capturer
+
+        let coordinator = CaptureCoordinator(
+            capturer: capturer,
+            recognizer: VisionTextRecognizer(),
+            encoder: ImageIOEncoder(),
+            store: DirectoryCaptureStore(configurationProvider: configurationProvider),
+            configurationProvider: configurationProvider
+        )
+        self.coordinator = coordinator
+
+        // Session lifecycle events fan out through the coordinator's observers
+        // so the menu/session UI reflects them alongside one-shot captures.
+        let sessionManager = SessionManager(
+            coordinator: coordinator,
+            eventSink: { event in Task { await coordinator.emit(event) } }
+        )
+        self.sessionManager = sessionManager
+
+        self.server = UDSHTTPServer(router: APIRouter(
+            coordinator: coordinator,
+            sessions: sessionManager,
+            capturer: capturer,
+            configurationProvider: configurationProvider
+        ))
+
+        // Views observing the controller must re-render on settings changes.
+        settingsStore.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        Task { [coordinator, weak self] in
+            await coordinator.observeEvents { [weak self] event in
+                Task { @MainActor [weak self] in
+                    await self?.handle(event)
+                }
+            }
+        }
+    }
+
+    /// Brings Screen up if enabled — called once from `AppModel.bootstrap()`.
+    public func start() {
+        guard !didStart else { return }
+        didStart = true
+        registerWorkspaceObservers()
+        scheduleApply()
+    }
+
+    // MARK: - Settings
+
+    public func setEnabled(_ enabled: Bool) {
+        settingsStore.setEnabled(enabled)
+        scheduleApply()
+    }
+
+    public func updateHotkey(_ hotkey: HotkeyCombo) {
+        settingsStore.setHotkey(hotkey)
+        ensureHotkeyManager().updateHotkey(hotkey)
+    }
+
+    public func updateSaveDirectory(_ path: String) {
+        settingsStore.setSaveDirectory(path)
+        var configuration = configBox.current()
+        configuration.saveDirectoryPath = path
+        configBox.update(configuration)
+    }
+
+    public func updateOutput(_ output: ScreenSettings.Output) {
+        settingsStore.setOutput(output)
+    }
+
+    // MARK: - Human captures
+
+    /// Hotkey/menu capture: full human resolution, clipboard only.
+    public func captureNow(target: CaptureRequest.Target? = nil) {
+        Task { [weak self] in
+            await self?.performHumanCapture(target: target)
+        }
+    }
+
+    private func performHumanCapture(target: CaptureRequest.Target?) async {
+        guard settingsStore.settings.enabled else { return }
+        let request = HumanCapture.request(
+            target: target,
+            output: settingsStore.settings.output.requestOutput
+        )
+        do {
+            let result = try await coordinator.perform(request)
+            try await pipeline.push(result, to: .clipboard)
+            lastCaptureAt = result.timestamp
+        } catch {
+            lastError = Self.message(for: error)
+        }
+    }
+
+    public func applications() async -> [AppWindowInfo] {
+        do {
+            return try await capturer.applications()
+        } catch {
+            lastError = Self.message(for: error)
+            return []
+        }
+    }
+
+    public func openCapturesFolder() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: settingsStore.settings.saveDirectoryPath))
+    }
+
+    public func stopSession(id: UUID) {
+        Task { [weak self] in
+            guard let self else { return }
+            try? await sessionManager.stop(id: id)
+            await refreshSessions()
+        }
+    }
+
+    public func dismissError() {
+        lastError = nil
+    }
+
+    // MARK: - Enable/disable state machine
+
+    /// The pure half of the state decision, exposed for tests. `.starting`
+    /// means "enabled and unblocked — bring the server up"; the async outcome
+    /// (`.running` / `.failed`) replaces it in `applyDesiredState()`.
+    public nonisolated static func resolveStatus(
+        enabled: Bool,
+        standaloneSeenRunning: Bool
+    ) -> ScreenServerStatus {
+        guard enabled else { return .off }
+        return standaloneSeenRunning ? .conflict : .starting
+    }
+
+    /// Whether the standalone Seen app (bundle `com.execsumo.seen`) is running.
+    /// It owns the socket and its own hotkey; Heard must yield to it.
+    public nonisolated static func standaloneSeenIsRunning() -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.execsumo.seen")
+            .contains { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+    }
+
+    /// Serializes enable/disable/conflict transitions onto one task chain so
+    /// rapid toggles settle in the last state requested: each queued apply
+    /// waits for the previous one, then re-reads the live settings.
+    private func scheduleApply() {
+        guard didStart else { return }
+        let previous = applyTask
+        applyTask = Task { [weak self] in
+            if let previous { await previous.value }
+            guard let self else { return }
+            await self.applyDesiredState()
+        }
+    }
+
+    private func applyDesiredState() async {
+        let preliminary = Self.resolveStatus(
+            enabled: settingsStore.settings.enabled,
+            standaloneSeenRunning: settingsStore.settings.enabled && Self.standaloneSeenIsRunning()
+        )
+
+        switch preliminary {
+        case .off, .conflict:
+            serverStatus = preliminary
+            hotkeyManager?.deactivate()
+            await server.stop()
+            await stopAllSessions()
+
+        case .starting:
+            if serverStatus == .running {
+                ensureHotkeyManager().activate()
+                return
+            }
+            serverStatus = .starting
+            // Recheck immediately before binding: Seen may have launched
+            // while the previous transition was still draining.
+            if Self.standaloneSeenIsRunning() {
+                serverStatus = .conflict
+                return
+            }
+            do {
+                try await server.start()
+                serverStatus = .running
+                lastError = nil
+                ensureHotkeyManager().activate()
+            } catch {
+                let message = Self.message(for: error)
+                serverStatus = .failed(message)
+                lastError = message
+                hotkeyManager?.deactivate()
+            }
+
+        case .running, .failed:
+            break
+        }
+    }
+
+    private func stopAllSessions() async {
+        let activeSessions = await sessionManager.activeSessions()
+        for session in activeSessions {
+            try? await sessionManager.stop(id: session.id)
+        }
+        sessions = []
+    }
+
+    private func ensureHotkeyManager() -> HotkeyManager {
+        if let hotkeyManager { return hotkeyManager }
+        let manager = HotkeyManager(
+            id: Self.hotkeyID,
+            hotkey: settingsStore.settings.hotkey,
+            onPressed: { [weak self] in self?.captureNow(target: nil) }
+        )
+        hotkeyManager = manager
+        return manager
+    }
+
+    private func registerWorkspaceObservers() {
+        guard workspaceObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      app.bundleIdentifier == "com.execsumo.seen"
+                else { return }
+                // The workspace observer fires on the main queue, like
+                // PermissionCenter's System Settings observer.
+                MainActor.assumeIsolated {
+                    self?.scheduleApply()
+                }
+            }
+            workspaceObservers.append(token)
+        }
+    }
+
+    // MARK: - Coordinator events
+
+    private func handle(_ event: CaptureEvent) async {
+        switch event {
+        case .captureCompleted(let result):
+            lastCaptureAt = result.timestamp
+            await refreshSessions()
+        case .captureFailed(let message):
+            lastError = message
+        case .sessionStarted, .sessionEnded:
+            await refreshSessions()
+        }
+    }
+
+    private func refreshSessions() async {
+        sessions = await sessionManager.activeSessions()
+    }
+
+    private nonisolated static func message(for error: Error) -> String {
+        (error as? SeenError)?.message ?? error.localizedDescription
+    }
+}

@@ -5,8 +5,8 @@
 <h1 align="center">Heard</h1>
 
 <p align="center">
-  <strong>Your meetings become usable notes. Nothing leaves your Mac.</strong><br/>
-  Heard is a quiet macOS menu bar app that notices Teams, Zoom, and Webex calls, captures them automatically, and turns them into clean, speaker-labeled Markdown — <em>fully on-device</em>.
+  <strong>Your meetings become usable notes. Heard itself sends nothing off your Mac.</strong><br/>
+  Heard is a quiet macOS menu bar app that notices Teams, Zoom, and Webex calls, captures them automatically, and turns them into clean, speaker-labeled Markdown — <em>fully on-device</em>. It also has an opt-in <a href="#screen-opt-in">Screen</a> feature that gives your coding agent screenshots and on-screen text on demand.
 </p>
 
 <p align="center">
@@ -34,6 +34,7 @@ Heard stays out of the call, does the work locally, and leaves you with files yo
 - **Dual‑track audio** — Heard records the system audio (the people on the call) and your microphone as separate streams, then merges them after transcription. The result is dramatically cleaner than recording a single mixed track.
 - **Custom vocabulary** — Add product names, acronyms, or jargon and they'll come through correctly in both meeting transcripts and dictation.
 - **Dictation, anywhere** — Press a hotkey, speak, and Heard pastes the normalized utterance into whatever app is focused — Notes, Slack, your IDE, anywhere.
+- **Screen (opt-in)** — Give a connected coding agent eyes: screenshots plus OCR text of your screen or one app, on request, over a local socket. Off until you turn it on in Settings → Screen.
 - **In‑meeting notes** — A second hotkey opens a quick composer. Your typed note is timestamped to the moment you started writing it and merged into the transcript chronologically.
 - **Built for macOS** — A native SwiftUI menu bar app with a calm "Paper" palette. No Electron. No tray icon misery.
 
@@ -111,7 +112,9 @@ To update later, on any device: `brew upgrade --cask heard` (or just `brew upgra
 
 **Direct download:** Grab the latest `Heard-x.x.x.dmg` from [GitHub Releases](https://github.com/execsumo/Heard/releases), open it, and drag Heard to `/Applications`.
 
-After launching, grant Microphone (always required) and Accessibility (required for dictation, recommended for richer meeting metadata). Heard will guide you to the right System Settings pane from inside the app.
+The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point, used only if you enable Screen.
+
+After launching, grant Microphone (always required) and Accessibility (required for dictation, recommended for richer meeting metadata). Screen Recording is required only for the Screen feature. Heard will guide you to the right System Settings pane from inside the app.
 
 ## Requirements
 
@@ -158,8 +161,61 @@ After launching, grant Microphone (always required) and Accessibility (required 
 - **App icon** — Ships a full 16-512 px AppIcon asset set. `bundle.sh` compiles it into `AppIcon.icns`, `Info.plist` references it via `CFBundleIconFile`, and the About tab renders the real bundle icon.
 - **Menu bar icon** — SF Symbols with symbol effects: static `recordingtape` when idle, pulsing/breathing `record.circle` while recording or dictating, iterative `waveform` while processing, `exclamationmark.circle.fill` on error, `person.crop.circle.badge.exclamationmark` when waiting for speaker naming. Icon uses **accent tint** (blue) when actively capturing audio (recording or dictating) and **primary tint** (white/dark gray) otherwise. **Opacity** is 100% when the app is watching or recording, and 50% when paused (phase is dormant, not dictating, and meeting detection is off).
 - **Menu bar dropdown** — 268 px wide Paper-palette panel. Current status card (dark `#2E3338` background when recording/dictating, Paper background otherwise), **Recent Meetings** list (up to 3 completed/failed jobs with click-to-open and right-click to reveal/retry/dismiss), quick actions (start dictation, open transcripts, name speakers, settings, quit), and developer-mode simulate buttons.
-- **Settings window** — 680×500 with **General**, **Recording**, **Dictation**, **Speakers**, **Meetings**, **Advanced**, and **About** tabs. Advanced is hidden until enabled in General; model management lives in Advanced's "Models on Disk" section.
+- **Settings window** — 680×500 with **General**, **Recording**, **Dictation**, **Screen**, **Speakers**, **Meetings**, **Advanced**, and **About** tabs. Advanced is hidden until enabled in General; model management lives in Advanced's "Models on Disk" section. The Screen tab (opt-in) holds the enable toggle, Screen Recording grant, hotkey, captures folder, what-to-copy, and the `seen setup` connect card; its rows appear in the menu bar dropdown only while enabled.
 - **Name Speakers window** — 560×520 standalone scene with audio-clip playback per candidate, roster-suggestion hints, user-paced save/skip/split/discard actions, and no countdown.
+
+## Screen (opt-in)
+
+Screen gives your coding agent eyes. An MCP-capable agent (Claude Code, Codex, Cursor, Antigravity, others) can ask for a screenshot and the on-screen text, instead of getting stuck where the useful context is visible but not in the terminal. Screen is the former standalone Seen app, folded into Heard; the agent-facing names did not change — the command is still `seen`, the MCP server and skill are still `seen`, and the socket and captures folder are still under `Application Support/Seen`.
+
+Screen is **off by default**. Enable it in **Settings → Screen** and grant **Screen Recording** to Heard. While disabled it serves no socket, registers no hotkey, and runs no sessions. One exception: on first launch, if Heard finds preferences from the standalone Seen app (defaults domain `com.execsumo.seen`) or an existing `~/Library/Application Support/Seen/Captures` folder, it imports them and starts enabled. The import runs once and never modifies the old Seen data.
+
+### Connect your agent
+
+```bash
+seen health   # is Heard running with Screen on, and is the permission granted?
+seen setup    # configure every agent harness found on this machine
+```
+
+`seen setup` registers the `seen` MCP server and installs the `seen` skill (it teaches the agent when to look at your screen) for each harness it finds. Name one to do just that one — `seen setup claude`, `seen setup codex`, `seen setup cursor`, `seen setup antigravity` — and use `--project`, `--mcp-only`, `--skill-only`, `--yes`, or `--skill-dest <dir>` to narrow it. Re-running a completed setup is a no-op. Existing agent config that calls `seen mcp` keeps working unchanged. The full API contract is in [`docs/screen/api.md`](./docs/screen/api.md): server, CLI, and MCP shim all conform to it.
+
+### Capture things yourself
+
+```bash
+seen capture                             # whole screen
+seen capture --app "Google Chrome"       # just one app's windows
+seen capture --ocr-only                  # text only, no image in the reply
+seen targets                             # displays and apps you can capture
+seen watch start --interval 10s --duration 5m   # capture on a schedule
+seen open                                # open the captures folder
+```
+
+Add `--json` to any capture for machine-readable output. Or press **⌃⌥⌘S** (rebindable in Settings → Screen): the capture is saved and its path plus OCR text are copied to your clipboard — nothing else launches. While Screen is on, the menu bar dropdown also gains Capture Screen, a Capture App submenu, and Open Screenshots rows.
+
+Captures go to `~/Library/Application Support/Seen/Captures/`, named like `capture_2026-07-03_13-50-22_display-1.png`; change the folder in Settings → Screen. The default deliberately avoids `~/Pictures` so Screen never triggers a Pictures-access prompt.
+
+### How it works, and the safety caps
+
+ScreenCaptureKit one-shots (almost no cost while idle) plus on-device Vision OCR, which runs on the full-resolution image before downscaling to 1568 px on the longest edge, PNG by default. The app serves HTTP over a Unix socket, `~/Library/Application Support/Seen/seen.sock` (mode 0600 — only your user can connect; `SEEN_SOCKET` overrides the path). Nothing listens on the network. The CLI, the MCP shim (`seen mcp`: `capture_screen`, `list_targets`, `start_watch`, `stop_watch`, `watch_status`), and raw `curl --unix-socket` all go through that socket.
+
+Interval sessions are capped in the binary, and no agent can raise them: interval ≥ 5 s, duration ≤ 30 min, ≤ 2 concurrent sessions, ≤ 200 captures per session. Out-of-bounds requests are rejected with an error rather than silently clamped. While a watch session runs, the dropdown says "Agent is capturing your screen," the menu bar icon gets a badge, and each session gets a Stop row.
+
+If the standalone Seen app (`com.execsumo.seen`) is running, it owns the socket and the hotkey. Heard reports the conflict and does not take them over; Screen starts when Seen quits.
+
+### Privacy
+
+Heard itself sends nothing: captures and OCR stay on your Mac and are served only over the local socket to clients you connect. But an agent you connect receives the captures it requests, and may send them to its provider. Connect only agents you trust, and keep in mind what is on screen when you do.
+
+### Moving from Seen
+
+```bash
+brew uninstall --cask seen    # NOT --zap: zap deletes ~/Library/Application Support/Seen, including your captures
+brew install --cask heard     # or: brew upgrade --cask heard
+```
+
+Then open Heard and grant **Screen Recording** to Heard — macOS grants are per app, so the grant you gave Seen does not carry over (macOS may ask you to quit and reopen Heard). Your Seen preferences (captures folder, hotkey, what to copy) carry over on first launch, and your captures stay where they are. Agent setup keeps working: the `seen` command (from the Heard cask's `binary` stanza), the MCP server name, the skill, the socket, and the captures folder are all unchanged.
+
+---
 
 ## Build & Run
 
@@ -197,6 +253,10 @@ Heard/
 ├── Sources/
 │   ├── Heard/
 │   │   └── MTApp.swift               # @main, MenuBarExtra + two Window scenes
+│   ├── SeenKit/                      # Screen engine: capture, OCR, imaging, storage,
+│   │                                   # coordinator, sessions, UDS server, push, setup
+│   │                                   # (no dependency on HeardCore)
+│   ├── seen-cli/                     # `seen` CLI + `seen mcp` stdio shim
 │   └── HeardCore/
 │       ├── AppModel.swift            # Central state, action handlers, dictation wiring
 │       ├── CoreModels.swift          # AppPhase, PipelineJob, SpeakerProfile,
@@ -208,6 +268,8 @@ Heard/
 │       │                             # WindowActivationCoordinator
 │       ├── Stores.swift              # SettingsStore, SpeakerStore, PipelineQueueStore
 │       ├── DesignSystem.swift        # Paper palette and shared view primitives
+│       ├── Screen/                   # Screen integration: ScreenController (composition root),
+│       │                               # ScreenSettingsStore (incl. legacy Seen import), settings + menu UI
 │       ├── MenuBarView.swift         # Menu-bar dropdown and icon
 │       ├── SettingsView.swift        # Settings window shell
 │       ├── SettingsTabs.swift        # Settings tab bodies
@@ -225,8 +287,11 @@ Heard/
 │       ├── HotkeyManager.swift       # Carbon RegisterEventHotKey wrapper (multi-hotkey registry)
 │       ├── MeetingNoteComposer.swift # Floating panel for in-meeting notes
 │       └── RosterReader.swift        # Meeting app roster via AXUIElement
-├── Tests/HeardTests/
-│   └── TestRunner.swift              # Lightweight harness — no XCTest / no Xcode
+├── Tests/
+│   ├── HeardTests/
+│   │   └── TestRunner.swift          # Lightweight harness — no XCTest / no Xcode
+│   └── SeenTests/                    # SeenKit tests (incl. CaptureConfigBox, socket, setup)
+├── docs/screen/                      # Screen API contract (normative) + harness formats
 ├── scripts/
 │   ├── bundle.sh                     # Build + bundle + (optional) sign
 │   ├── dmg.sh                        # Release pipeline: sign, notarize, staple, package DMG, print SHA256
@@ -248,9 +313,12 @@ Heard/
 
 | Target | Kind | Purpose |
 |---|---|---|
-| `HeardCore` | library | All models, services, views, stores |
+| `HeardCore` | library | All models, services, views, stores; depends on `SeenKit` |
+| `SeenKit` | library | Screen engine (capture, OCR, sessions, server, setup); no dependency on `HeardCore` |
 | `Heard` | executable | `@main` app entry, depends on `HeardCore` |
+| `seen` | executable | The `seen` CLI + `seen mcp` shim, built from `seen-cli`; ships in the bundle at `Contents/Resources/bin/seen` |
 | `HeardTests` | executable | Test runner with a lightweight in-house harness |
+| `SeenTests` | executable | SeenKit test runner — no Screen Recording permission needed |
 
 ### Key Design Decisions
 
@@ -282,10 +350,10 @@ Pipeline models stay unloaded during recording. Advanced → Models on Disk expo
 | Permission | Purpose | When required |
 |---|---|---|
 | Microphone | Record the local user | Always |
-| Screen Recording | Surface the Teams window title for nicer filenames | Recommended |
+| Screen Recording | Surface the Teams window title for nicer filenames; capture screens/windows for Screen | Required for Screen; recommended otherwise |
 | Accessibility | Read meeting window title & roster, inject dictation text | Required for dictation; recommended for roster-based auto-naming |
 
-Only Microphone is strictly required; everything else degrades gracefully. Permission status is shown inside the General tab with deep-links to the right System Settings pane.
+Only Microphone is strictly required for the core meeting features; everything else degrades gracefully. Screen additionally requires Screen Recording and stays off without it. Permission status is shown inside the General tab (and the Screen tab for Screen Recording) with deep-links to the right System Settings pane.
 
 ## Data
 
@@ -295,6 +363,10 @@ Only Microphone is strictly required; everything else degrades gracefully. Permi
 ├── active_recordings/    # Journal of in-progress recordings (recovered on launch)
 ├── speakers.json         # Speaker embeddings + metadata
 └── recordings/           # 48 kHz WAVs; cleaned after 48 h when no job or journal entry references them
+
+~/Library/Application Support/Seen/     # Screen (names kept from the standalone Seen app)
+├── seen.sock                           # Unix socket, present only while Screen is enabled
+└── Captures/                           # Default capture folder (configurable in Settings → Screen)
 
 ~/Library/Application Support/FluidAudio/Models/
 ├── silero-vad-coreml/
@@ -313,6 +385,7 @@ On launch, recovery runs before cleanup. Journaled recordings, and WAV pairs tha
 
 ```bash
 swift run HeardTests
+swift run SeenTests    # SeenKit suite — no Screen Recording permission needed
 ```
 
 114 tests (before the 2026-11-21 working-tree changes) covering `VadSegmentMap`, cosine distance, `SpeakerMatcher`, `SegmentMerger`, `AudioPreprocessor`, `TranscriptWriter` (incl. note interleaving and rename safety), `SpeakerStore`, `PipelineQueueStore` (incl. `MeetingNote` round-trip and legacy queue decode), and `RosterReader` via a lightweight in-house harness — no XCTest or Xcode required. The working tree adds recording-recovery and model-regression tests (not run here). None has been run: the authoring host has no Swift toolchain.
@@ -371,3 +444,4 @@ Heard does not bundle model weights. Models are downloaded at runtime from the s
 - [`ROADMAP.md`](./ROADMAP.md) — Technical-debt status, completed polish, and non-goals
 - [`AGENTS.md`](./AGENTS.md) — Working rules for AI assistants
 - [`docs/screenshots/`](./docs/screenshots) — Where the README screenshots live, and how to capture new ones
+- [`docs/screen/api.md`](./docs/screen/api.md) — Screen HTTP/MCP/CLI contract (normative)

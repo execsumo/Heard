@@ -4,7 +4,7 @@
 
 Build a macOS menu bar application that automatically detects native meetings (Microsoft Teams, Zoom, Webex), records dual-source audio (app + microphone), transcribes speech on-device using CoreML models on the Apple Neural Engine, identifies speakers via diarization and persistent voice profiles, and outputs clean Markdown transcripts.
 
-Everything runs on-device. There is no cloud dependency, no LLM integration, no external API. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
+Everything runs on-device. There is no cloud dependency, no LLM integration, and no external API — Heard itself makes no network or LLM calls. The one exception to "nothing leaves the process" is the opt-in **Screen** feature (see its section below): when the user enables it and connects an agent, Heard serves local screen captures to that agent over a local Unix socket. What the connected agent then does with a capture is the agent's behavior, not Heard's. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
 
 ---
 
@@ -367,6 +367,7 @@ The icon is the primary feedback channel — it must communicate state at a glan
 | **Processing** | Filled icon with spinning indicator | Meeting ended, pipeline is running (transcription → diarization → output). Brief state — typically 1–3 minutes. |
 | **Error** | Icon with red exclamation badge | A pipeline job failed after retries. **Persists until acknowledged** (user clicks the menu and sees the error). Eye-catching — red badge overlaid on the icon, similar to an app notification badge. |
 | **User action** | Icon with orange dot badge | Waiting for speaker naming input. Less urgent than error, but visible. |
+| **Screen watch** | Icon with a distinct badge | A Screen watch session is active; an agent is capturing the screen on an interval. The badge must not hide the error, user-action, or processing badges above. |
 
 The error state is deliberately attention-grabbing. Since there are no notifications, a failed transcription could go unnoticed for hours if the icon blends in. The red exclamation badge should be visible even at menu bar icon size (16×16 pt).
 
@@ -384,6 +385,7 @@ Standard `MenuBarExtra` dropdown. Contents:
 
 **Actions:**
 - Start/Stop Watching (⌘S)
+- Screen rows — only when Screen is enabled: Capture Screen (hotkey shown), Capture App submenu (unique app names), Open Screenshots, and a "Stop screen watch" row per active session. While any session is active, a clearly visible "Agent is capturing your screen" line is shown. If Screen Recording permission is missing, a row opening that System Settings pane replaces the capture rows. Nothing Screen-related appears when Screen is disabled.
 - Name Speakers... — only shown when naming is pending
 - Transcripts... — opens the Meetings settings tab
 - Settings... (⌘,)
@@ -395,7 +397,7 @@ Standard `MenuBarExtra` dropdown. Contents:
 
 Minimal settings surface. Organized in a standard macOS Settings window with tabs.
 
-The implementation exposes these tabs: **General**, **Recording**, **Dictation**, **Speakers**, **Meetings**, **Advanced**, and **About**. Advanced is hidden until **Show Advanced Settings** is enabled in General.
+The implementation exposes these tabs: **General**, **Recording**, **Dictation**, **Screen**, **Speakers**, **Meetings**, **Advanced**, and **About**. Advanced is hidden until **Show Advanced Settings** is enabled in General.
 
 ### General Tab
 - **Your Name:** Text field for the local user's display name (used for the mic-track speaker label in transcripts).
@@ -409,6 +411,11 @@ The implementation exposes these tabs: **General**, **Recording**, **Dictation**
 
 ### Dictation Tab
 - Working dictation controls: enable, HUD, push-to-talk, configurable global hotkey, custom formatting commands, and live status.
+
+### Screen Tab
+- Enable toggle (off by default) with a plain sentence about what connected agents can do, server status (including the standalone-Seen conflict state), Screen Recording permission via the existing permission row, the Screen hotkey, what to copy (both/image/text), and the captures-folder chooser.
+- A "Connect your agent" card showing `seen setup` with a copy button.
+- Hotkey conflicts are validated across all three hotkeys (dictation, meeting note, Screen).
 
 ### Speakers Tab
 - Inline speaker management, including search, sorting, voice-clip playback, rename, merge, and delete.
@@ -424,18 +431,52 @@ The implementation exposes these tabs: **General**, **Recording**, **Dictation**
 
 ---
 
+## Screen
+
+Opt-in screen capture for coding agents, folded in from the standalone Seen app. Heard's name, bundle id (`com.execsumo.heard`), and signing identity are unchanged, so existing macOS grants survive. SeenKit stays a separate module with no dependency on HeardCore; HeardCore depends on SeenKit. Screen runs in the same process when enabled.
+
+**Opt-in and import**
+- Off by default. Disabled means: no socket listener, no hotkey, no sessions, and no Screen rows in the dropdown.
+- Exception, first launch only: if no saved Screen settings exist and either the legacy defaults domain `com.execsumo.seen` contains any of `saveDirectoryPath`, `hotkeyCode`, `hotkeyModifiers`, `captureOutput`, or `~/Library/Application Support/Seen/Captures` exists, import those values and start enabled. The imported settings are saved at once, so the import runs only once, and legacy Seen data is never modified. Legacy hotkey modifiers are Carbon flags (control `0x1000`, option `0x800`, shift `0x200`, command `0x100`) and must be converted to NSEvent flags; a missing half of the `hotkeyCode`/`hotkeyModifiers` pair defaults to keyCode 1 / modifiers 6400. If the imported hotkey equals the dictation or meeting-note hotkey, use the default Screen hotkey (keyCode 1, Control-Option-Command) instead.
+- Enabling starts the socket server and registers the Screen hotkey through Heard's shared HotkeyManager. Disabling stops the server and hotkey and ends every active watch session. Enable/disable transitions are serialized so rapid toggles end in the last requested state.
+
+**Conflict with standalone Seen**
+- A running standalone Seen (`com.execsumo.seen`) owns the socket and hotkey. Heard must not take them over: it detects the app (running-application check plus workspace launch/terminate notifications), reports a conflict status, and starts Screen when Seen quits.
+- The socket server must not unlink a live socket: if something is accepting connections at the socket path, startup fails with a clear error and the other instance keeps working. Replacing a stale socket file left by a dead process is allowed, and stopping a server that never started must leave the file alone.
+
+**Capture**
+- ScreenCaptureKit one-shots (no persistent stream, so idle cost is near zero), Vision OCR on the full-resolution image before downscaling to 1568 px on the longest edge, PNG by default (JPEG per request). Every capture is saved as a file, even text-only requests.
+- Default folder `~/Library/Application Support/Seen/Captures/` — deliberately not `~/Pictures`, so Screen never triggers a Pictures-access prompt. Folder, hotkey, and what to copy (both/image/text) are configurable in Settings → Screen and persisted as one JSON value under the `screenSettings` defaults key.
+- Human capture (hotkey or menu) saves the file and copies its path and OCR text to the clipboard only. Nothing is launched, so a capture never drags another program's permission prompts onto Heard. Failed captures surface an error in the UI, not just a log line.
+
+**Agent surface — names are stable and must not change**
+- Socket `~/Library/Application Support/Seen/seen.sock`, mode `0600` (this user only), HTTP/1.1 with JSON bodies. `SEEN_SOCKET` overrides the path. Nothing listens on the network — no TCP listener of any kind.
+- CLI `seen` (including `seen health`, `seen capture`, `seen targets`, `seen watch`, `seen open`, `seen setup`), MCP server named `seen` served by the `seen mcp` stdio shim (tools: `capture_screen`, `list_targets`, `start_watch`, `stop_watch`, `watch_status`), and the agent skill named `seen`. The bundle ships the CLI at `Heard.app/Contents/Resources/bin/seen` and the skill at `Contents/Resources/seen-skill/SKILL.md` — never put `seen` in `Contents/MacOS`.
+- `seen setup` connects whichever harnesses it finds (Claude Code, Codex, Cursor, Antigravity): MCP registration plus skill installation, with `--project`, `--mcp-only`, `--skill-only`, `--yes`, and `--skill-dest` where the harness supports them. Existing agent configuration that calls `seen mcp` must keep working after the move.
+- The normative contract is [`docs/screen/api.md`](./docs/screen/api.md): server, CLI, and MCP shim all conform to it. Change that document first.
+- Safety caps are compiled into `SessionLimits` and no client can raise them: interval ≥ 5 s, duration ≤ 30 min, ≤ 2 concurrent sessions, ≤ 200 captures per session. Out-of-bounds requests are rejected with an explicit error, never silently clamped.
+- `Seen.version` (SeenKit) equals `CFBundleShortVersionString` — currently `0.3.9`. `scripts/release.sh` bumps both, and `scripts/check-versions.sh` in CI fails on drift.
+
+**Visibility**
+- While any watch session is active, the dropdown shows an "Agent is capturing your screen" line and a stop row per session, and the menu bar icon carries a distinct badge (see Menu Bar UI) that does not hide Heard's other badges.
+
+**Privacy**
+Heard itself sends nothing anywhere and makes no network or LLM calls. Screen hands captures to agents the user has connected; such an agent may forward them to its provider. That forwarding is the connected agent's behavior, not Heard's, and every user-facing description of Screen must say so.
+
+---
+
 ## Permissions
 
 | Permission | Required? | Used for |
 |-----------|-----------|----------|
 | Microphone | Yes | Recording local user's voice |
 | System Audio | Recommended | Capturing the meeting app's audio track |
-| Screen Recording | Optional | Window metadata diagnostics; it does not grant System Audio capture |
+| Screen Recording | Optional for core features; required for Screen | Screen captures (when Screen is enabled) and window metadata diagnostics; it does not grant System Audio capture |
 | Accessibility | Recommended | Teams title/roster reading and dictation text injection |
 
-The app must function with only Microphone permission. Screen Recording and Accessibility enhance functionality but are not required for core meeting recording and transcription.
+The app must function with only Microphone permission for core meeting recording and transcription. Screen additionally requires Screen Recording and stays inert (no socket, hotkey, or sessions) without it; a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
 
-On first launch, request Microphone permission. Prompt for Screen Recording and Accessibility only when the user attempts to use a feature that requires them.
+On first launch, request Microphone permission. Prompt for Screen Recording when the user enables Screen or attempts a Screen feature (its purpose text covers both meeting titles and screenshots the user or their connected agents request), and for Accessibility only when a feature requires it.
 
 ---
 
@@ -443,7 +484,7 @@ On first launch, request Microphone permission. Prompt for Screen Recording and 
 
 ### Single Universal Build
 
-One build target, one binary. Without App Store distribution requirements, the app does not need to enforce the App Sandbox. The minimal entitlements include:
+One app bundle. The bundle also contains the Screen CLI at `Contents/Resources/bin/seen` and the skill at `Contents/Resources/seen-skill/SKILL.md`; the nested CLI is signed before the app (hardened runtime for Developer ID, but not the app's audio entitlement). Without App Store distribution requirements, the app does not need to enforce the App Sandbox. The minimal entitlements include:
 
 - `com.apple.security.device.audio-input` (microphone)
 
@@ -480,6 +521,11 @@ One build target, one binary. Without App Store distribution requirements, the a
 
 ~/Documents/Heard/    # Default output (user-configurable)
 └── 260324_Sprint_Planning.md
+
+~/Library/Application Support/Seen/   # Screen (paths kept stable from the standalone app)
+├── seen.sock                         # Unix socket; exists only while Screen is enabled
+└── Captures/                         # Default Screen capture folder (configurable)
+    └── capture_20260324_140000_display-1.png
 ```
 
 **Recording recovery (implemented, native-unverified):** each in-progress recording is journaled to `active_recordings/`. On launch, journaled recordings and WAV pairs that no job references are queued before the 48-hour cleanup runs. Quitting the app queues the active recording. A forced kill keeps only the last journal write. A persistent warning reports journal or queue failures.
@@ -494,6 +540,7 @@ One build target, one binary. Without App Store distribution requirements, the a
 | `outputDirectory` | String | "~/Documents/Heard/" |
 | `customVocabulary` | [String] | [] |
 | `transcriptionModel` | String | `unified` for new and never-saved settings; saved choices are kept |
+| `screenSettings` | JSON (`ScreenSettings`) | Screen off; default hotkey keyCode 1 with Control-Option-Command; default folder `~/Library/Application Support/Seen/Captures`. Imported once from legacy Seen preferences on first launch when they exist (see Screen) |
 
 These are the core persisted settings. Additional controls for recording, dictation, permissions, model management, speaker management, and tuning are exposed in the settings tabs above.
 
@@ -515,6 +562,9 @@ These are the core persisted settings. Additional controls for recording, dictat
 | Concurrency | Swift structured concurrency (async/await, Task, AsyncStream) |
 | Persistence | UserDefaults (settings), JSON files (speakers, queue) |
 | Global hotkey | Carbon `RegisterEventHotKey` |
+| Screen capture | ScreenCaptureKit one-shots (SeenKit) |
+| OCR | Vision framework, on-device (SeenKit) |
+| Agent CLI/MCP | `seen` CLI and `seen mcp` stdio shim over the local Unix socket (SeenKit) |
 | Text injection | Clipboard paste via CGEvent Cmd+V (requires Accessibility) |
 | Distribution | GitHub Releases + Homebrew Cask |
 | CI | GitHub Actions |
@@ -524,11 +574,11 @@ These are the core persisted settings. Additional controls for recording, dictat
 
 ## What's Explicitly NOT in Scope
 
-- LLM integration (no Claude, no OpenAI, no local LLM)
+- LLM integration by Heard itself (no Claude, no OpenAI, no local LLM). Screen serves local captures to an agent the user connects; Heard calls no LLM, cloud API, or network endpoint, though the connected agent may forward what it receives to its provider
 - File import / batch processing of existing recordings
 - macOS notifications
 - Google Meet support (browser-tab; no per-meeting power assertion to detect)
-- Manual app recording (pick any app)
+- Manual app audio recording (pick any app to record its audio for a meeting-style recording; Screen's per-app *screen* capture is the exception above)
 - Mute detection
 - Multiple output formats (Markdown only)
 - Multiple transcription languages (English only)
@@ -538,6 +588,7 @@ These are the core persisted settings. Additional controls for recording, dictat
 - Arbitrary dictation voice actions such as "scratch that" (dictation does support configurable formatting commands and text normalization)
 - Grace period after meeting ends
 - System-wide audio capture
+- Network-facing servers (Screen accepts connections only on a `0600` Unix socket; nothing listens on TCP)
 - Pre-release update channels
 
 > **Planned scope change (not implemented):** AgentFeed, a local, read-only, delayed-live transcript feed for a personal agent, is planned in [`plans/agent-feed.md`](./plans/agent-feed.md). Implementing it would require amending the LLM and external-API exclusion, the live-captions exclusion, and the "models stay unloaded during recording" rule. Until that amendment is approved and implemented, all current rules stay in force.

@@ -7,7 +7,7 @@ public struct SettingsView: View {
     @ObservedObject public var model: AppModel
     @ObservedObject var permissionCenter: PermissionCenter
 enum HotkeyTarget: Identifiable {
-        case dictation, meetingNote
+        case dictation, meetingNote, screen
         var id: Self { self }
     }
     @State var hotkeyTarget: HotkeyTarget? = nil
@@ -39,7 +39,10 @@ enum HotkeyTarget: Identifiable {
                         hotkeyTarget = nil
                     },
                     onCancel: { hotkeyTarget = nil },
-                    conflictingHotkey: model.settingsStore.settings.meetingNoteHotkey
+                    conflictingHotkeys: [
+                        model.settingsStore.settings.meetingNoteHotkey,
+                        model.screen.settingsStore.settings.hotkey,
+                    ]
                 )
             case .meetingNote:
                 HotkeyRecorderView(
@@ -48,7 +51,22 @@ enum HotkeyTarget: Identifiable {
                         hotkeyTarget = nil
                     },
                     onCancel: { hotkeyTarget = nil },
-                    conflictingHotkey: model.settingsStore.settings.dictationHotkey
+                    conflictingHotkeys: [
+                        model.settingsStore.settings.dictationHotkey,
+                        model.screen.settingsStore.settings.hotkey,
+                    ]
+                )
+            case .screen:
+                HotkeyRecorderView(
+                    onCommit: { combo in
+                        model.screen.updateHotkey(combo)
+                        hotkeyTarget = nil
+                    },
+                    onCancel: { hotkeyTarget = nil },
+                    conflictingHotkeys: [
+                        model.settingsStore.settings.dictationHotkey,
+                        model.settingsStore.settings.meetingNoteHotkey,
+                    ]
                 )
             }
         }
@@ -132,6 +150,7 @@ enum HotkeyTarget: Identifiable {
             case .general:       generalSection
             case .recording:     recordingSection
             case .dictation:     dictationSection
+            case .screen:        screenSection
             case .speakers:      speakersSection
             case .meetings:      meetingsSection
             case .advanced:      advancedSection

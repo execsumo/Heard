@@ -2273,7 +2273,7 @@ public final class PermissionCenter: ObservableObject {
             PermissionStatus(
                 id: "screenCapture",
                 title: "Screen Recording",
-                purpose: "Allows window metadata diagnostics. System Audio uses a separate permission.",
+                purpose: "Window metadata diagnostics, and screenshots for Screen / agents you connect. System Audio uses a separate permission.",
                 state: screenCaptureState()
             ),
             PermissionStatus(

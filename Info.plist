@@ -37,6 +37,6 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Heard needs microphone access to record your voice during meetings for transcription.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Heard needs Screen Recording permission to tap Microsoft Teams audio for the other participants' voices and to read meeting titles.</string>
+	<string>Heard needs Screen Recording permission to tap Microsoft Teams audio for the other participants' voices, to read meeting titles, and to capture screenshots you or your connected agents request.</string>
 </dict>
 </plist>

@@ -8,11 +8,15 @@ private struct MenuBarIcon: View {
     // objectWillChange events to the label, so observe MeetingDetector
     // directly. Without this, toggling watching off doesn't dim the icon.
     @ObservedObject private var meetingDetector: MeetingDetector
+    // Observe the screen controller directly: MenuBarExtra does not reliably
+    // forward child-store objectWillChange events to the label.
+    @ObservedObject private var screen: ScreenController
     @Environment(\.openWindow) private var openWindow
 
     init(model: AppModel) {
         self.model = model
         self.meetingDetector = model.meetingDetector
+        self.screen = model.screen
     }
 
     private static let templateImage: NSImage = {
@@ -67,6 +71,11 @@ private struct MenuBarIcon: View {
                 .offset(x: 1, y: -1)
         } else if model.isDictating {
             Circle().fill(.red).frame(width: 5, height: 5)
+                .offset(x: 1, y: -1)
+        } else if !screen.sessions.isEmpty {
+            // Distinct from Heard's circular badges, and only reached when no
+            // Heard badge above applies — an agent watch never hides them.
+            Rectangle().fill(.blue).frame(width: 5, height: 5)
                 .offset(x: 1, y: -1)
         } else {
             EmptyView()

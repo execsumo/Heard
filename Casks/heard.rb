@@ -5,12 +5,19 @@ cask "heard" do
 
   url "https://github.com/execsumo/heard/releases/download/v#{version}/Heard-#{version}.dmg"
   name "Heard"
-  desc "Menu bar app that auto-records and transcribes Microsoft Teams meetings on-device"
+  desc "Menu bar app that auto-records and transcribes Microsoft Teams meetings on-device and gives agents screen context via screenshots and OCR"
   homepage "https://github.com/execsumo/heard"
+
+  conflicts_with cask: "seen"
 
   # The app bundle declares macOS 15.0 as LSMinimumSystemVersion.
   # Keep the cask free of the deprecated macOS dependency stanza.
   app "Heard.app"
+
+  # `seen mcp` is the MCP transport, so the CLI has to be on PATH for any agent
+  # integration to work — shipping the app alone leaves `claude mcp add seen --
+  # seen mcp` as command-not-found.
+  binary "#{appdir}/Heard.app/Contents/Resources/bin/seen"
 
   # Quit the running menu bar app before uninstalling so the bundle isn't replaced
   # under a live process (stale TCC/permission state otherwise survives the swap).
@@ -18,6 +25,8 @@ cask "heard" do
 
   # `brew uninstall --zap heard` removes all app data. Note: a plain `brew uninstall`
   # intentionally keeps these so settings/speaker profiles survive an upgrade.
+  # Deliberately do not zap ~/Library/Application Support/Seen: it may hold
+  # captures made by the standalone Seen app.
   zap trash: [
     "~/Library/Application Support/FluidAudio", # on-device ML model cache (can be several GB)
     "~/Library/Application Support/Heard",

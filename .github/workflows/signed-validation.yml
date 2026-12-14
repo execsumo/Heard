@@ -32,10 +32,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-spm-
 
+      - name: Check versions match
+        run: ./scripts/check-versions.sh
+
       - name: Build and test
         run: |
           swift build
           swift run HeardTests
+          swift run SeenTests
           bash scripts/test-bundle-safety.sh
 
       - name: Build and notarize a Developer ID validation DMG
