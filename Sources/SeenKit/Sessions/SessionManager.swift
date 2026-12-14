@@ -2,6 +2,10 @@ import Foundation
 
 public actor SessionManager: SessionManaging {
     private var sessions: [UUID: SessionState] = [:]
+    /// Set by `suspend()` while Screen is off: `start()` is refused and
+    /// the capture loops of removed sessions must not begin another
+    /// capture. New managers accept starts (`false` by default).
+    private var isSuspended = false
     
     private struct SessionState {
         var info: SessionInfo
@@ -23,6 +27,9 @@ public actor SessionManager: SessionManaging {
     }
     
     public func start(_ request: SessionRequest) async throws -> SessionInfo {
+        guard !isSuspended else {
+            throw SeenError.captureFailed("Screen is off")
+        }
         try SessionLimits.validate(request)
         
         let now = Date()
@@ -69,6 +76,26 @@ public actor SessionManager: SessionManaging {
     public func activeSessions() -> [SessionInfo] {
         return sessions.values.map { $0.info }.sorted { $0.startedAt < $1.startedAt }
     }
+
+    /// Refuses new sessions and cancels every active one (emitting
+    /// `sessionEnded` for each), for use while Screen is off. Deliberately
+    /// not part of `SessionManaging`: only `ScreenController` toggles this,
+    /// on the concrete type. Pairs with `resume()`.
+    public func suspend() {
+        isSuspended = true
+        let snapshot = sessions
+        for state in snapshot.values {
+            state.task?.cancel()
+        }
+        for id in snapshot.keys {
+            removeSession(id: id)
+        }
+    }
+
+    /// Accepts starts again after `suspend()`.
+    public func resume() {
+        isSuspended = false
+    }
     
     private func runSession(id: UUID, request: SessionRequest, endsAt: Date) async {
         var failures = 0
@@ -84,6 +111,10 @@ public actor SessionManager: SessionManaging {
             if currentState.info.captureCount >= SessionLimits.maxCapturesPerSession {
                 break
             }
+
+            // Last check before captures begin: a session cancelled while
+            // its (possibly non-throwing) sleep ran must not start another.
+            guard !Task.isCancelled else { break }
             
             do {
                 let result = try await coordinator.perform(request.capture)
@@ -96,6 +127,10 @@ public actor SessionManager: SessionManaging {
                     eventSink(.captureCompleted(result))
                 }
             } catch {
+                // A failure that only surfaces because this session was
+                // cancelled (suspend/stop) is not a capture failure to
+                // report against a session that no longer exists.
+                if Task.isCancelled { break }
                 failures += 1
                 eventSink(.captureFailed(error.localizedDescription))
                 if failures >= 3 {

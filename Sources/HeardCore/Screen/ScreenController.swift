@@ -30,14 +30,17 @@ public final class ScreenController: ObservableObject {
     private let configBox: CaptureConfigBox
     private let coordinator: any CaptureCoordinating
     private let capturer: any ScreenCapturing
-    private let sessionManager: any SessionManaging
+    // Concrete type, not `SessionManaging`: suspend()/resume() are not on
+    // the protocol (see the SeenKit contract).
+    private let sessionManager: SessionManager
     private let pipeline = PushPipeline()
     private let server: UDSHTTPServer
 
     private var hotkeyManager: HotkeyManager?
     private var applyTask: Task<Void, Never>?
     private var workspaceObservation: NSKeyValueObservation?
-    private var lastKnownStandaloneSeenRunning = false
+    private var observerRegistrationTask: Task<Void, Never>?
+    private var sessionsGeneration = 0
     private var didStart = false
     private var cancellables = Set<AnyCancellable>()
 
@@ -86,7 +89,7 @@ public final class ScreenController: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
-        Task { [coordinator, weak self] in
+        observerRegistrationTask = Task { [coordinator, weak self] in
             await coordinator.observeEvents { [weak self] event in
                 Task { @MainActor [weak self] in
                     await self?.handle(event)
@@ -103,6 +106,14 @@ public final class ScreenController: ObservableObject {
         scheduleApply()
     }
 
+    /// Synchronous best-effort shutdown for app termination, when there is
+    /// no time to await the server's actor `stop()`: deactivates the hotkey
+    /// and unlinks our socket file if it is still ours.
+    public func stopForTermination() {
+        hotkeyManager?.deactivate()
+        server.stopForTermination()
+    }
+
     // MARK: - Settings
 
     public func setEnabled(_ enabled: Bool) {
@@ -112,7 +123,14 @@ public final class ScreenController: ObservableObject {
 
     public func updateHotkey(_ hotkey: HotkeyCombo) {
         settingsStore.setHotkey(hotkey)
-        ensureHotkeyManager().updateHotkey(hotkey)
+        let manager = ensureHotkeyManager()
+        manager.updateHotkey(hotkey)
+        // updateHotkey only re-registers when the old registration was
+        // active; if that registration had failed, activate() here is what
+        // registers the new combo while Screen is running.
+        if serverStatus == .running {
+            manager.activate()
+        }
     }
 
     public func updateSaveDirectory(_ path: String) {
@@ -160,7 +178,10 @@ public final class ScreenController: ObservableObject {
     }
 
     public func openCapturesFolder() {
-        NSWorkspace.shared.open(URL(fileURLWithPath: settingsStore.settings.saveDirectoryPath))
+        let url = URL(fileURLWithPath: settingsStore.settings.saveDirectoryPath)
+        // The directory is only created on the first capture otherwise.
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
     }
 
     public func stopSession(id: UUID) {
@@ -217,9 +238,13 @@ public final class ScreenController: ObservableObject {
         switch preliminary {
         case .off, .conflict:
             serverStatus = preliminary
+            clearSessions()
             hotkeyManager?.deactivate()
+            // Suspend first so no session can start (or survive) while the
+            // listener is being torn down. Resumed only after a later
+            // successful start() below.
+            await sessionManager.suspend()
             await server.stop()
-            await stopAllSessions()
 
         case .starting:
             if serverStatus == .running {
@@ -227,33 +252,59 @@ public final class ScreenController: ObservableObject {
                 return
             }
             serverStatus = .starting
+            // Register before binding so early session events are not dropped.
+            await observerRegistrationTask?.value
+            // Keep the gate closed until the server is up and the desired
+            // state has been re-checked after start().
+            await sessionManager.suspend()
             // Recheck immediately before binding: Seen may have launched
             // while the previous transition was still draining.
             if Self.standaloneSeenIsRunning() {
                 serverStatus = .conflict
+                clearSessions()
                 return
             }
             do {
                 try await server.start()
-                serverStatus = .running
-                lastError = nil
-                ensureHotkeyManager().activate()
             } catch {
-                let message = Self.message(for: error)
-                serverStatus = .failed(message)
+                if Self.standaloneSeenIsRunning() {
+                    serverStatus = .conflict
+                    clearSessions()
+                } else {
+                    serverStatus = .failed(Self.message(for: error))
+                }
                 hotkeyManager?.deactivate()
+                return
             }
+            // Re-evaluate live state now that start() has returned: the
+            // user may have disabled Screen, or Seen may have launched,
+            // while it was suspending at the bind.
+            let desired = Self.resolveStatus(
+                enabled: settingsStore.settings.enabled,
+                standaloneSeenRunning: settingsStore.settings.enabled && Self.standaloneSeenIsRunning()
+            )
+            guard desired == .starting else {
+                clearSessions()
+                serverStatus = desired
+                hotkeyManager?.deactivate()
+                await sessionManager.suspend()
+                await server.stop()
+                return
+            }
+            await sessionManager.resume()
+            serverStatus = .running
+            lastError = nil
+            ensureHotkeyManager().activate()
 
         case .running, .failed:
             break
         }
     }
 
-    private func stopAllSessions() async {
-        let activeSessions = await sessionManager.activeSessions()
-        for session in activeSessions {
-            try? await sessionManager.stop(id: session.id)
-        }
+    /// Empties the published sessions and invalidates any in-flight
+    /// `refreshSessions()` snapshot, so a stale one cannot resurrect them.
+    private func clearSessions() {
+        sessionsGeneration += 1
         sessions = []
     }
 
@@ -270,7 +321,6 @@ public final class ScreenController: ObservableObject {
 
     private func registerWorkspaceObservers() {
         guard workspaceObservation == nil else { return }
-        lastKnownStandaloneSeenRunning = Self.standaloneSeenIsRunning()
         // Standalone Seen is LSUIElement, so NSWorkspace does not post
         // didLaunch/didTerminate for it; observe runningApplications instead.
         // KVO does not guarantee a main-thread callback, so hop explicitly.
@@ -278,10 +328,15 @@ public final class ScreenController: ObservableObject {
         workspaceObservation = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let isRunning = Self.standaloneSeenIsRunning()
-                guard isRunning != self.lastKnownStandaloneSeenRunning else { return }
-                self.lastKnownStandaloneSeenRunning = isRunning
-                self.scheduleApply()
+                // No cached liveness to desync: compare the live check with
+                // the live status. scheduleApply() chains behind any apply
+                // already in progress, which then re-reads live state, so a
+                // change landing mid-apply is not lost.
+                guard settingsStore.settings.enabled else { return }
+                let seenIsRunning = Self.standaloneSeenIsRunning()
+                let isConflict = serverStatus == .conflict
+                guard seenIsRunning != isConflict else { return }
+                scheduleApply()
             }
         }
     }
@@ -300,7 +355,7 @@ public final class ScreenController: ObservableObject {
             break
         case .sessionStarted(let info):
             // A start_watch already in flight when Screen was turned off (or a
-            // conflict began) can land after stopAllSessions(); stop it here.
+            // conflict began) can land after the manager was suspended; stop it here.
             if serverStatus != .running && serverStatus != .starting {
                 try? await sessionManager.stop(id: info.id)
             }
@@ -311,7 +366,15 @@ public final class ScreenController: ObservableObject {
     }
 
     private func refreshSessions() async {
-        sessions = await sessionManager.activeSessions()
+        sessionsGeneration += 1
+        let generation = sessionsGeneration
+        let activeSessions = await sessionManager.activeSessions()
+        guard generation == sessionsGeneration else { return }
+        if serverStatus == .off || serverStatus == .conflict {
+            sessions = []
+            return
+        }
+        sessions = activeSessions
     }
 
     private nonisolated static func message(for error: Error) -> String {

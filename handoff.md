@@ -7,6 +7,8 @@
 Manual Mac checklist:
 - [ ] Fresh install / upgrade check: Screen is on by default with no enabling step (socket, hotkey, and menu rows present). Grant Screen Recording to **Heard** (Seen's grant does not transfer; if it was already granted for meeting titles, captures work immediately); quit/reopen if macOS asks. Confirm `seen health` comes back ok.
 - [ ] Turn-off persists: turn Screen off in Settings → Screen, relaunch, and confirm no socket, no hotkey, no sessions, and no menu rows — and that a later legacy import does not turn it back on.
+- [ ] Mid-session Screen Recording grant: grant Screen Recording to Heard in System Settings **without relaunching Heard**, then capture (hotkey, menu, or `seen capture`) — the capture succeeds with no relaunch and no stale `permission_required`.
+- [ ] Quit removes the socket: quit Heard with Screen on and confirm `~/Library/Application Support/Seen/seen.sock` is gone (no stale socket left on disk); relaunching recreates it.
 - [ ] Press ⌃⌥⌘S: capture saves to the Captures folder and path + OCR text land on the clipboard, launching nothing else.
 - [ ] Capture App from the menu bar dropdown (and `seen capture --app …` from a terminal) against a real app window.
 - [ ] From a real agent: `seen setup`, then ask it "what's on my screen?" — MCP (`capture_screen`/`list_targets`) returns the image and OCR with no config edits to a pre-existing `seen mcp` registration.

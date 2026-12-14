@@ -25,12 +25,16 @@ public final class ScreenCaptureKitCapturer: ScreenCapturing {
     public func displays() async throws -> [DisplayInfo] {
         try requireScreenRecordingPermission()
         let content = try await shareableContent()
+        // `NSScreen` is main-thread-only AppKit state, but this method runs
+        // on the cooperative pool: snapshot the names on the main actor
+        // first, then look them up by display ID off it.
+        let namesByID = await Self.displayNamesByID()
         return content.displays.map { display in
             DisplayInfo(
                 id: display.displayID,
                 width: display.width,
                 height: display.height,
-                name: displayName(for: display)
+                name: namesByID[display.displayID] ?? "Display \(display.displayID)"
             )
         }
     }
@@ -97,7 +101,38 @@ public final class ScreenCaptureKitCapturer: ScreenCapturing {
 
     /// True when Screen Recording access is already granted. Never prompts.
     public func hasScreenRecordingPermission() async -> Bool {
-        CGPreflightScreenCaptureAccess()
+        Self.hasScreenRecordingPermission()
+    }
+
+    /// `CGPreflightScreenCaptureAccess()`, falling back to the window-list
+    /// probe when the preflight answer is `false`. On macOS 15+ the
+    /// preflight result can stay cached `false` for the process lifetime
+    /// after a mid-session grant (and can be stale `false` on fresh launch
+    /// of some builds), while the window-list probe reads the live grant.
+    /// Neither call prompts, so this is safe in any context.
+    private static func hasScreenRecordingPermission() -> Bool {
+        CGPreflightScreenCaptureAccess() || screenRecordingGrantedViaWindowList()
+    }
+
+    /// Non-prompting Screen Recording check mirroring
+    /// `PermissionCenter.screenRecordingGrantedViaWindowList` in HeardCore
+    /// Services: reading another process's window *title* requires Screen
+    /// Recording on macOS 10.15+, so any readable foreign title proves the
+    /// grant. Can transiently miss when no other app has a titled on-screen
+    /// window; no prompt is ever shown either way.
+    private static func screenRecordingGrantedViaWindowList() -> Bool {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let ourPID = Int(ProcessInfo.processInfo.processIdentifier)
+        for window in windows {
+            guard let pid = window[kCGWindowOwnerPID as String] as? Int, pid != ourPID else { continue }
+            if let name = window[kCGWindowName as String] as? String, !name.isEmpty {
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - Capture helpers
@@ -148,14 +183,27 @@ public final class ScreenCaptureKitCapturer: ScreenCapturing {
     // MARK: - Enumeration helpers
 
     private func shareableContent() async throws -> SCShareableContent {
-        try await SCShareableContent.current
+        do {
+            return try await SCShareableContent.current
+        } catch {
+            // Enumeration can be the first call to surface a denial (the
+            // preflight/window-list probes can disagree with the live
+            // TCC state): map SCK's user-declined error to the same
+            // structured `permission_required` as captureImage does,
+            // instead of leaking a generic 500 to agents.
+            if isPermissionError(error) {
+                throw SeenError.permissionRequired("screen-recording")
+            }
+            throw error
+        }
     }
 
     /// Throws `permissionRequired` without prompting when Screen Recording has
-    /// not been granted. `CGPreflightScreenCaptureAccess` never triggers a TCC
-    /// prompt, so this is safe to call in any context.
+    /// not been granted. Both probes (`CGPreflightScreenCaptureAccess` and
+    /// the window-list fallback) are documented non-prompting, so this is
+    /// safe to call in any context — including from an agent's request.
     private func requireScreenRecordingPermission() throws {
-        guard CGPreflightScreenCaptureAccess() else {
+        guard Self.hasScreenRecordingPermission() else {
             throw SeenError.permissionRequired("screen-recording")
         }
     }
@@ -177,17 +225,21 @@ public final class ScreenCaptureKitCapturer: ScreenCapturing {
         return false
     }
 
-    /// Best-effort human-readable display name via AppKit, falling back to
-    /// `Display <id>` when the screen can't be matched (e.g. no AppKit session).
-    private func displayName(for display: SCDisplay) -> String {
-        let screenNumberKey = NSDeviceDescriptionKey(rawValue: "NSScreenNumber")
-        for screen in NSScreen.screens {
-            if let id = (screen.deviceDescription[screenNumberKey] as? NSNumber)?.uint32Value,
-               id == display.displayID {
-                return screen.localizedName
+    /// Snapshot of `NSScreen` names keyed by display ID, taken on the main
+    /// actor because `NSScreen.screens` is main-thread-only AppKit state and
+    /// `displays()` runs on the cooperative thread pool. Displays with no
+    /// matching screen are simply absent; callers fall back to `Display <id>`.
+    private static func displayNamesByID() async -> [CGDirectDisplayID: String] {
+        await MainActor.run {
+            let screenNumberKey = NSDeviceDescriptionKey(rawValue: "NSScreenNumber")
+            var names: [CGDirectDisplayID: String] = [:]
+            for screen in NSScreen.screens {
+                if let id = (screen.deviceDescription[screenNumberKey] as? NSNumber)?.uint32Value {
+                    names[id] = screen.localizedName
+                }
             }
+            return names
         }
-        return "Display \(display.displayID)"
     }
 
     /// True when `error` is ScreenCaptureKit's "user declined authorization" error.

@@ -31,30 +31,102 @@ private struct SocketFileIdentity: Equatable, Sendable {
     let inode: ino_t
 }
 
+/// Lock-protected owner record for the socket file, shared between the
+/// actor's start/stop code and the synchronous termination path, which
+/// cannot await actor-isolated state while the process is exiting.
+private final class SocketFileBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var path: String
+    private var identity: SocketFileIdentity?
+
+    init(path: String) {
+        self.path = path
+    }
+
+    func setPath(_ newPath: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        path = newPath
+        identity = nil
+    }
+
+    func setIdentity(_ newIdentity: SocketFileIdentity?) {
+        lock.lock()
+        defer { lock.unlock() }
+        identity = newIdentity
+    }
+
+    /// Records the identity of whatever file is currently at the recorded
+    /// path (nil when there is none). Called from the listener's `.ready`
+    /// handler, which runs off the actor.
+    func recordCurrentIdentity() {
+        var fileStat = stat()
+        let current = lstat(path, &fileStat) == 0
+            ? SocketFileIdentity(device: fileStat.st_dev, inode: fileStat.st_ino)
+            : nil
+        setIdentity(current)
+    }
+
+    /// Unlinks the recorded file only if the file at the recorded path is
+    /// still the one whose device/inode were recorded. The recorded
+    /// identity is consumed either way, so a second call is a no-op.
+    func unlinkIfOwned() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let identity else { return }
+        self.identity = nil
+        var fileStat = stat()
+        guard lstat(path, &fileStat) == 0,
+              fileStat.st_dev == identity.device,
+              fileStat.st_ino == identity.inode else { return }
+        _ = unlink(path)
+    }
+}
+
 public actor UDSHTTPServer {
     private var listener: NWListener?
     private var socketPath: String = SeenPaths.socketPath
-    /// Recorded once the listener is `.ready`; nil for a listener that
-    /// never became ready, which therefore must not unlink anything.
-    private var socketFileIdentity: SocketFileIdentity?
+    private let socketFileBox: SocketFileBox
+    /// Connections accepted from `nwListener` and not yet finished, so
+    /// `stop()` can drop them instead of letting them route requests
+    /// after the server was stopped.
+    private var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    /// False from `stop()` until a listener is created in `start()`;
+    /// gates both connection registration and routing parsed requests.
+    private var acceptingConnections = false
     private let router: APIRouter
 
     public init(router: APIRouter) {
         self.router = router
+        self.socketFileBox = SocketFileBox(path: SeenPaths.socketPath)
+    }
+
+    /// Synchronous best-effort socket cleanup for process termination:
+    /// unlinks the socket file only if its recorded device/inode still
+    /// match, so a successor's socket at the same path is left alone.
+    /// Does not touch the listener, which dies with the process anyway.
+    public nonisolated func stopForTermination() {
+        socketFileBox.unlinkIfOwned()
     }
 
     public func start(socketPath: String = SeenPaths.socketPath) async throws {
         stop()
         self.socketPath = socketPath
+        socketFileBox.setPath(socketPath)
         try Self.validateSocketPath(socketPath)
 
         let url = URL(fileURLWithPath: socketPath)
         let directory = url.deletingLastPathComponent()
-        if !FileManager.default.fileExists(atPath: directory.path) {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
-        }
+        try Self.ensureSocketDirectory(directory, socketPath: socketPath)
 
-        if FileManager.default.fileExists(atPath: socketPath) {
+        var socketStat = stat()
+        if lstat(socketPath, &socketStat) == 0 {
+            // `lstat` (not `fileExists`, which follows symlinks and misses
+            // dangling links): a directory at the socket path is never
+            // removed — `unlink` refuses directories, unlike removeItem.
+            if (socketStat.st_mode & S_IFMT) == S_IFDIR {
+                throw Self.posixError(EISDIR, "Socket path is a directory: \(socketPath)")
+            }
             // A live listener there owns the socket (e.g. standalone Seen):
             // refuse rather than unlinking its endpoint. A stale file that
             // accepts no connections is safe to replace.
@@ -70,6 +142,7 @@ public actor UDSHTTPServer {
 
         let nwListener = try NWListener(using: parameters)
         self.listener = nwListener
+        acceptingConnections = true
 
         nwListener.newConnectionHandler = { [weak self] (connection: NWConnection) in
             guard let self = self else { return }
@@ -103,41 +176,80 @@ public actor UDSHTTPServer {
             }
         }
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let stateHelper = StartState(continuation)
-            nwListener.stateUpdateHandler = { (state: NWListener.State) in
-                switch state {
-                case .ready:
-                    // Try setting chmod 0600 on the socket
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: socketPath)
-                    stateHelper.resume()
-                case .failed(let error):
-                    print("Heard Screen server failed with error: \(error)")
-                    // No unlink here: this handler runs on a dispatch queue
-                    // and cannot read the actor-recorded file identity, and
-                    // a listener that never reached `.ready` recorded none.
-                    // Identity-checked cleanup happens on the actor in
-                    // stop(); a stale file left by a failed bind is replaced
-                    // by the next start()'s probe.
-                    stateHelper.resume(throwing: error)
-                default:
-                    break
+        let socketFileBox = self.socketFileBox
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let stateHelper = StartState(continuation)
+                nwListener.stateUpdateHandler = { (state: NWListener.State) in
+                    switch state {
+                    case .ready:
+                        // chmod 0600 and record the file identity on this
+                        // queue: both must hold before start() proceeds.
+                        // A chmod failure is a startup error, not a server
+                        // quietly running with a world-connectable socket.
+                        do {
+                            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: socketPath)
+                            socketFileBox.recordCurrentIdentity()
+                            stateHelper.resume()
+                        } catch {
+                            socketFileBox.recordCurrentIdentity()
+                            stateHelper.resume(throwing: error)
+                        }
+                    case .failed(let error):
+                        print("Heard Screen server failed with error: \(error)")
+                        // No unlink here: this handler runs on a dispatch queue
+                        // and cannot participate in actor state, and a listener
+                        // that never reached `.ready` recorded no identity.
+                        // Identity-checked cleanup happens on the actor in
+                        // stop()/the catch below; a stale file left by a failed
+                        // bind is replaced by the next start()'s probe.
+                        stateHelper.resume(throwing: error)
+                    case .cancelled:
+                        // stop() re-enters the actor while start() is suspended
+                        // here and cancels the listener. Without resuming, the
+                        // continuation (and start()) would hang forever.
+                        stateHelper.resume(throwing: CancellationError())
+                    default:
+                        break
+                    }
                 }
-            }
 
-            nwListener.start(queue: DispatchQueue(label: "seen.server"))
+                nwListener.start(queue: DispatchQueue(label: "seen.server"))
+            }
+        } catch {
+            if listener === nwListener {
+                listener = nil
+            }
+            acceptingConnections = false
+            nwListener.cancel()
+            // Removes the socket only when `.ready` recorded its identity
+            // (e.g. chmod failed after bind); never-ready listeners
+            // recorded none and leave any stale file for the next probe.
+            socketFileBox.unlinkIfOwned()
+            throw error
         }
 
-        // Recorded here rather than in the state handler, which runs on a
-        // dispatch queue: after the continuation resumes we are back on
-        // the actor. Nil if the file is already gone (e.g. replaced), in
-        // which case stop() will unlink nothing.
-        socketFileIdentity = Self.identity(atPath: socketPath)
+        // `.ready` resumes the continuation before this actor-isolated code
+        // runs again, so stop() may have interleaved and cleared `listener`.
+        // Cleanup below uses only the identity the `.ready` handler recorded
+        // for the file this listener created — re-stat'ing here could claim
+        // a successor's replacement file if ours was swapped in the window.
+        guard listener === nwListener else {
+            acceptingConnections = false
+            nwListener.cancel()
+            socketFileBox.unlinkIfOwned()
+            throw CancellationError()
+        }
     }
 
     public func stop() {
+        acceptingConnections = false
         listener?.cancel()
         listener = nil
+        for connection in activeConnections.values {
+            connection.cancel()
+        }
+        activeConnections.removeAll()
         removeSocketFileIfOwned()
     }
 
@@ -145,14 +257,58 @@ public actor UDSHTTPServer {
     /// created at `.ready`. If another process (e.g. standalone Seen)
     /// replaced it at the same path, its file is left alone.
     private func removeSocketFileIfOwned() {
-        guard let socketFileIdentity else { return }
-        self.socketFileIdentity = nil
-        if Self.identity(atPath: socketPath) == socketFileIdentity {
-            Self.removeSocket(socketPath)
-        }
+        socketFileBox.unlinkIfOwned()
     }
 
-    // MARK: - Socket file probing
+    // MARK: - Socket directory & file probing
+
+    private static func posixError(_ code: Int32, _ description: String) -> NSError {
+        NSError(
+            domain: NSPOSIXErrorDomain,
+            code: Int(code),
+            userInfo: [NSLocalizedDescriptionKey: description]
+        )
+    }
+
+    /// True when `directoryPath` is the default Seen support directory and
+    /// the socket there was not chosen through `SEEN_SOCKET`. Only that
+    /// directory is ever tightened when it already exists; a directory
+    /// chosen through the environment may be shared on purpose.
+    private static func isDefaultSupportDirectory(_ directoryPath: String, socketPath: String) -> Bool {
+        guard directoryPath == SeenPaths.applicationSupportDirectory.path else { return false }
+        if let override = ProcessInfo.processInfo.environment["SEEN_SOCKET"],
+           !override.isEmpty, override == socketPath {
+            return false
+        }
+        return true
+    }
+
+    /// Creates a missing socket directory owner-only (0700). An existing
+    /// default Seen support directory is tightened to 0700 as well;
+    /// existing directories chosen through `SEEN_SOCKET` are left alone.
+    private static func ensureSocketDirectory(_ directory: URL, socketPath: String) throws {
+        var directoryStat = stat()
+        if lstat(directory.path, &directoryStat) == 0 {
+            guard (directoryStat.st_mode & S_IFMT) == S_IFDIR else {
+                throw posixError(ENOTDIR, "Socket directory is not a directory: \(directory.path)")
+            }
+            if isDefaultSupportDirectory(directory.path, socketPath: socketPath) {
+                guard directoryStat.st_uid == getuid() else {
+                    throw posixError(EPERM, "Socket directory is not owned by the current user: \(directory.path)")
+                }
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: 0o700],
+                    ofItemAtPath: directory.path
+                )
+            }
+            return
+        }
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+    }
 
     /// Bytes available for the path in `sockaddr_un.sun_path` (104 on macOS:
     /// the struct is `sin_len`, `sin_family`, then the fixed-size path).
@@ -198,23 +354,20 @@ public actor UDSHTTPServer {
         return connected == 0
     }
 
-    /// Identity of the file at `path`, or nil when there is none (or it
-    /// cannot be stat'ed).
-    private static func identity(atPath path: String) -> SocketFileIdentity? {
-        var fileStat = stat()
-        guard lstat(path, &fileStat) == 0 else { return nil }
-        return SocketFileIdentity(device: fileStat.st_dev, inode: fileStat.st_ino)
-    }
-
     /// Unlinks the socket file so a stopped server doesn't leave a stale
-    /// endpoint behind for clients to trip over.
+    /// endpoint behind for clients to trip over. `unlink` removes the
+    /// named entry itself (a symlink, not its target) and refuses
+    /// directories, unlike `removeItem`, which would delete recursively.
     private static func removeSocket(_ path: String) {
-        if FileManager.default.fileExists(atPath: path) {
-            try? FileManager.default.removeItem(atPath: path)
-        }
+        _ = unlink(path)
     }
 
     private func handleConnection(_ connection: NWConnection) async {
+        guard acceptingConnections else {
+            connection.cancel()
+            return
+        }
+        activeConnections[ObjectIdentifier(connection)] = connection
         connection.start(queue: DispatchQueue(label: "seen.server.conn"))
 
         var parser = HTTPParser()
@@ -237,6 +390,15 @@ public actor UDSHTTPServer {
                     parser.append(data)
                     do {
                         if let request = try parser.parse() {
+                            // stop() may have run while this request was
+                            // being received: never route a request that
+                            // had not reached the router before the stop.
+                            // Checked per connection, so a quick restart
+                            // does not readmit one that stop() dropped.
+                            guard activeConnections[ObjectIdentifier(connection)] != nil else {
+                                isDone = true
+                                break
+                            }
                             let response = await router.handle(request)
                             let responseData = response.serialize()
 
@@ -271,6 +433,7 @@ public actor UDSHTTPServer {
             }
         }
         connection.cancel()
+        activeConnections.removeValue(forKey: ObjectIdentifier(connection))
         try? await Task.sleep(nanoseconds: 50_000_000)
     }
 }

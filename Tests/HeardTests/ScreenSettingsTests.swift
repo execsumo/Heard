@@ -178,6 +178,65 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         try expect(store.settings.enabled)
     }
 
+    test("A taken Screen default falls back without any legacy preferences") {
+        let (defaults, suite) = ssFreshDefaults(prefix: "screenDefaultTakenNoLegacy")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyDefaultTaken")
+        defer { legacy.removePersistentDomain(forName: legacySuite) }
+
+        // No legacy preferences at all: the collision check must still run,
+        // because Heard's own dictation/meeting-note hotkey may already be ⌃⌥⌘S.
+        let store = ScreenSettingsStore(
+            defaults: defaults,
+            legacyDefaults: legacy,
+            conflictingHotkeys: [ScreenSettings.defaultHotkey]
+        )
+        try expectEqual(
+            store.settings.hotkey,
+            HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift])
+        )
+    }
+
+    test("A legacy collision falls past a taken default to the next fallback") {
+        let (defaults, suite) = ssFreshDefaults(prefix: "screenLegacyFallback")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyFallbackPrefs")
+        defer { legacy.removePersistentDomain(forName: legacySuite) }
+        // Legacy ⌃⇧D — dictation's combo.
+        legacy.set(2, forKey: "hotkeyCode")
+        legacy.set(0x1000 | 0x200, forKey: "hotkeyModifiers")
+
+        let store = ScreenSettingsStore(
+            defaults: defaults,
+            legacyDefaults: legacy,
+            conflictingHotkeys: [HotkeyCombo.default, ScreenSettings.defaultHotkey]
+        )
+        try expectEqual(
+            store.settings.hotkey,
+            HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift])
+        )
+    }
+
+    test("Taken default and first fallback give the second fallback") {
+        let (defaults, suite) = ssFreshDefaults(prefix: "screenSecondFallback")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacySecondFallback")
+        defer { legacy.removePersistentDomain(forName: legacySuite) }
+
+        let store = ScreenSettingsStore(
+            defaults: defaults,
+            legacyDefaults: legacy,
+            conflictingHotkeys: [
+                ScreenSettings.defaultHotkey,
+                HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift]),
+            ]
+        )
+        try expectEqual(
+            store.settings.hotkey,
+            HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift, .command])
+        )
+    }
+
     test("Settings survive a JSON round trip and reload") {
         let original = ScreenSettings(
             enabled: true,

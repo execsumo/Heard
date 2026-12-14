@@ -8,7 +8,7 @@ cask "heard" do
   desc "On-device meeting transcription and screen context for coding agents"
   homepage "https://github.com/execsumo/heard"
 
-  conflicts_with cask: "seen"
+  conflicts_with cask: "execsumo/tap/seen"
 
   # The app bundle declares macOS 15.0 as LSMinimumSystemVersion.
   # Keep the cask free of the deprecated macOS dependency stanza.
@@ -35,4 +35,12 @@ cask "heard" do
     "~/Library/Preferences/com.execsumo.heard.plist", # UserDefaults incl. cached TCC-granted flags
     "~/Library/Saved Application State/com.execsumo.heard.savedState",
   ]
+
+  caveats do
+    <<~EOS
+      Screen (in Heard) replaces the standalone Seen app. If Seen is installed,
+      run `brew uninstall --cask seen` WITHOUT --zap first — zap deletes
+      ~/Library/Application Support/Seen, including your saved screenshots.
+    EOS
+  end
 end

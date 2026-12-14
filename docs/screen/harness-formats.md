@@ -62,8 +62,10 @@ ImageIO ships **no WebP encoder** —
 gap is purely on our side.
 
 Adding it would mean vendoring an encoder (`libwebp` or `SDWebImageWebPCoder`),
-which is the first third-party dependency this package would take — currently
-only `swift-argument-parser`. That cost is why it hasn't been done.
+which would be `SeenKit`'s first third-party dependency — `SeenKit` currently
+has none at all. (The Heard package as a whole depends on `FluidAudio` and
+`swift-argument-parser`, but neither is a `SeenKit` dependency.) That cost is
+why it hasn't been done.
 
 **Do not build this yet.** Evaluate only when both conditions hold:
 
@@ -80,5 +82,6 @@ throwing enum forever.
 
 ## Related
 
-- `ARCHITECTURE.md` § Imaging pipeline — the design rationale.
+- `Sources/SeenKit/Imaging/ImageIOEncoder.swift` — the encoding pipeline the
+  format support above describes.
 - `docs/screen/api.md` — normative contract for `format` / `maxDimension`.

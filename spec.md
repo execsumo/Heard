@@ -476,7 +476,7 @@ Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM AP
 
 The app must function with only Microphone permission for core meeting recording and transcription. Screen is on by default and can run without Screen Recording permission, but captures fail until the permission is granted to Heard (if it was already granted for meeting titles, captures work immediately); a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
 
-On first launch, request Microphone permission. Prompt for Screen Recording when the user or a connected agent attempts a Screen capture (its purpose text covers both meeting titles and screenshots the user or their connected agents request), and for Accessibility only when a feature requires it.
+On first launch, request Microphone permission. Screen captures do not prompt for Screen Recording: they fail with `permission_required` until the user grants it from Settings or the menu bar, which is the only place that prompts (its purpose text covers both meeting titles and screenshots the user or their connected agents request). Prompt for Accessibility only when a feature requires it.
 
 ---
 
@@ -523,9 +523,9 @@ One app bundle. The bundle also contains the Screen CLI at `Contents/Resources/b
 └── 260324_Sprint_Planning.md
 
 ~/Library/Application Support/Seen/   # Screen (paths kept stable from the standalone app)
-├── seen.sock                         # Unix socket; exists only while Screen is enabled
+├── seen.sock                         # Unix socket; exists while Heard is running with Screen on
 └── Captures/                         # Default Screen capture folder (configurable)
-    └── capture_20260324_140000_display-1.png
+    └── capture_2026-03-24_14-00-00_display-1.png
 ```
 
 **Recording recovery (implemented, native-unverified):** each in-progress recording is journaled to `active_recordings/`. On launch, journaled recordings and WAV pairs that no job references are queued before the 48-hour cleanup runs. Quitting the app queues the active recording. A forced kill keeps only the last journal write. A persistent warning reports journal or queue failures.

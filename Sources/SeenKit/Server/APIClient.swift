@@ -243,16 +243,35 @@ struct HTTPResponseParser {
         }
         
         var bodyLength = 0
-        if let contentLengthStr = headers["content-length"], let contentLength = Int(contentLengthStr) {
-            bodyLength = contentLength
+        if let contentLengthStr = headers["content-length"] {
+            // Same hostility rules as HTTPParser (digits only, no sign, no
+            // overflow): a negative or overflowing length from a peer must
+            // throw here rather than form an inverted range and trap.
+            // Responses from this socket are small JSON payloads, so the
+            // generous cap only guards against a misbehaving peer.
+            let maxBodySize = 64 * 1024 * 1024
+            guard !contentLengthStr.isEmpty else {
+                throw HTTPParserError.invalidHeader
+            }
+            for byte in contentLengthStr.utf8 {
+                guard byte >= 48, byte <= 57 else {
+                    throw HTTPParserError.invalidHeader
+                }
+                let digit = Int(byte - 48)
+                guard bodyLength <= (maxBodySize - digit) / 10 else {
+                    throw HTTPParserError.invalidHeader
+                }
+                bodyLength = bodyLength * 10 + digit
+            }
         }
         
         let bodyStartIndex = headerEndRange.upperBound
-        if buffer.count - bodyStartIndex < bodyLength {
+        let bodyStartOffset = buffer.distance(from: buffer.startIndex, to: bodyStartIndex)
+        if buffer.count - bodyStartOffset < bodyLength {
             return nil
         }
         
-        let bodyEndIndex = bodyStartIndex + bodyLength
+        let bodyEndIndex = buffer.index(bodyStartIndex, offsetBy: bodyLength)
         let body = buffer.subdata(in: bodyStartIndex..<bodyEndIndex)
         
         buffer.removeSubrange(buffer.startIndex..<bodyEndIndex)

@@ -112,11 +112,14 @@ To update later, on any device: `brew upgrade --cask heard` (or just `brew upgra
 
 **Direct download:** Grab the latest `Heard-x.x.x.dmg` from [GitHub Releases](https://github.com/execsumo/Heard/releases), open it, and drag Heard to `/Applications`.
 
-The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point (Screen is on by default; turn it off in Settings → Screen). If you installed from the DMG or a source build instead, put it on your PATH yourself with one line — `seen setup` needs `seen` on PATH:
+The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point (Screen is on by default; turn it off in Settings → Screen). If you installed from the DMG or a source build instead, put it on your PATH yourself — `seen setup` needs `seen` on PATH:
 
 ```bash
-ln -s /Applications/Heard.app/Contents/Resources/bin/seen /usr/local/bin/seen
+mkdir -p ~/.local/bin
+ln -s /Applications/Heard.app/Contents/Resources/bin/seen ~/.local/bin/seen
 ```
+
+`~/.local/bin` must be on your `PATH` — add it to your shell profile if `seen` isn't found there.
 
 After launching, grant Microphone (always required) and Accessibility (required for dictation, recommended for richer meeting metadata). Screen Recording is required only for the Screen feature. Heard will guide you to the right System Settings pane from inside the app.
 
@@ -216,6 +219,8 @@ Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API
 brew uninstall --cask seen    # NOT --zap: zap deletes ~/Library/Application Support/Seen, including your captures
 brew install --cask heard     # or: brew upgrade --cask heard
 ```
+
+If both casks are already installed, uninstall `seen` first — before upgrading `heard` — otherwise the upgrade fails on the conflict between the two casks' `seen` binaries.
 
 Then open Heard and grant **Screen Recording** to Heard — macOS grants are per app, so the grant you gave Seen does not carry over (macOS may ask you to quit and reopen Heard). Your Seen preferences (captures folder, hotkey, what to copy) carry over on first launch, and your captures stay where they are. Agent setup keeps working: the `seen` command (from the Heard cask's `binary` stanza), the MCP server name, the skill, the socket, and the captures folder are all unchanged.
 
@@ -369,7 +374,7 @@ Only Microphone is strictly required for the core meeting features; everything e
 └── recordings/           # 48 kHz WAVs; cleaned after 48 h when no job or journal entry references them
 
 ~/Library/Application Support/Seen/     # Screen (names kept from the standalone Seen app)
-├── seen.sock                           # Unix socket, present only while Screen is enabled
+├── seen.sock                           # Unix socket; exists while Heard is running with Screen on
 └── Captures/                           # Default capture folder (configurable in Settings → Screen)
 
 ~/Library/Application Support/FluidAudio/Models/

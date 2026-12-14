@@ -71,6 +71,14 @@ public enum HTTPParserError: Error {
 }
 
 public struct HTTPParser {
+    /// Maximum header section accepted before the request line's body
+    /// starts. A peer that never sends the header terminator gets a 400
+    /// once this is exceeded instead of buffering without bound.
+    static let maxHeaderSize = 64 * 1024
+    /// Maximum request body (`Content-Length`) accepted. Every legitimate
+    /// client of this socket sends small JSON bodies.
+    static let maxBodySize = 1024 * 1024
+
     public var buffer = Data()
     
     public init() {}
@@ -81,7 +89,15 @@ public struct HTTPParser {
     
     public mutating func parse() throws -> HTTPRequest? {
         guard let headerEndRange = buffer.range(of: Data("\r\n\r\n".utf8)) else {
+            guard buffer.count <= Self.maxHeaderSize else {
+                throw HTTPParserError.invalidHeader
+            }
             return nil
+        }
+        
+        let headerSize = buffer.distance(from: buffer.startIndex, to: headerEndRange.lowerBound)
+        guard headerSize <= Self.maxHeaderSize else {
+            throw HTTPParserError.invalidHeader
         }
         
         let headerData = buffer.subdata(in: buffer.startIndex..<headerEndRange.lowerBound)
@@ -95,7 +111,7 @@ public struct HTTPParser {
         }
         
         let requestLine = lines[0].components(separatedBy: " ")
-        guard requestLine.count >= 2 else {
+        guard requestLine.count >= 2, !requestLine[0].isEmpty, !requestLine[1].isEmpty else {
             throw HTTPParserError.invalidRequestLine
         }
         
@@ -106,26 +122,67 @@ public struct HTTPParser {
         for line in lines.dropFirst() {
             guard !line.isEmpty else { continue }
             let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: true)
-            if parts.count == 2 {
-                headers[String(parts[0]).trimmingCharacters(in: .whitespaces).lowercased()] = String(parts[1]).trimmingCharacters(in: .whitespaces)
+            guard parts.count == 2 else {
+                throw HTTPParserError.invalidHeader
             }
+            let key = String(parts[0]).trimmingCharacters(in: .whitespaces).lowercased()
+            guard !key.isEmpty else {
+                throw HTTPParserError.invalidHeader
+            }
+            // A second Content-Length is ambiguous framing: refuse it
+            // rather than silently keeping whichever arrived last.
+            guard !(key == "content-length" && headers[key] != nil) else {
+                throw HTTPParserError.invalidHeader
+            }
+            headers[key] = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        }
+        
+        // Chunked bodies have no decoder here; treating one as an empty
+        // body would misroute the request, so refuse the framing outright.
+        guard headers["transfer-encoding"] == nil else {
+            throw HTTPParserError.invalidHeader
         }
         
         var bodyLength = 0
-        if let contentLengthStr = headers["content-length"], let contentLength = Int(contentLengthStr) {
-            bodyLength = contentLength
+        if let contentLengthStr = headers["content-length"] {
+            bodyLength = try Self.parseContentLength(contentLengthStr)
         }
         
         let bodyStartIndex = headerEndRange.upperBound
-        if buffer.count - bodyStartIndex < bodyLength {
+        let bodyStartOffset = buffer.distance(from: buffer.startIndex, to: bodyStartIndex)
+        if buffer.count - bodyStartOffset < bodyLength {
             return nil // Need more body data
         }
         
-        let bodyEndIndex = bodyStartIndex + bodyLength
+        let bodyEndIndex = buffer.index(bodyStartIndex, offsetBy: bodyLength)
         let body = buffer.subdata(in: bodyStartIndex..<bodyEndIndex)
         
         buffer.removeSubrange(buffer.startIndex..<bodyEndIndex)
         
         return HTTPRequest(method: method, path: path, headers: headers, body: body)
+    }
+
+    /// Strict `Content-Length` parsing: ASCII digits only, capped at
+    /// `maxBodySize`. Accumulation bails out before exceeding the cap, so
+    /// arbitrarily long digit strings cannot overflow `Int`, and signs or
+    /// other characters are rejected instead of being coerced or ignored.
+    /// (A negative length previously formed an inverted range and trapped,
+    /// killing the host process.)
+    static func parseContentLength(_ value: String) throws -> Int {
+        guard !value.isEmpty else {
+            throw HTTPParserError.invalidHeader
+        }
+        var result = 0
+        for byte in value.utf8 {
+            guard byte >= 48, byte <= 57 else {
+                throw HTTPParserError.invalidHeader
+            }
+            let digit = Int(byte - 48)
+            guard result <= (maxBodySize - digit) / 10 else {
+                throw HTTPParserError.invalidHeader
+            }
+            result = result * 10 + digit
+        }
+        return result
     }
 }

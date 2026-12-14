@@ -81,8 +81,12 @@ struct Targets: AsyncParsableCommand {
             // interpolating them into a string literal would produce Swift
             // descriptions, which no agent can parse.
             struct TargetsJSON: Encodable { let displays: [DisplayInfo]; let apps: [AppWindowInfo] }
-            let displays = try JSONCoding.decoder.decode([DisplayInfo].self, from: Data(d.utf8))
-            let apps = try JSONCoding.decoder.decode([AppWindowInfo].self, from: Data(a.utf8))
+            // The endpoints return wrapper objects (`{"displays": [...]}`,
+            // `{"apps": [...]}`), not bare arrays; decode those shapes.
+            struct DisplaysPayload: Decodable { let displays: [DisplayInfo] }
+            struct AppsPayload: Decodable { let apps: [AppWindowInfo] }
+            let displays = try JSONCoding.decoder.decode(DisplaysPayload.self, from: Data(d.utf8)).displays
+            let apps = try JSONCoding.decoder.decode(AppsPayload.self, from: Data(a.utf8)).apps
             let data = try JSONCoding.encoder.encode(TargetsJSON(displays: displays, apps: apps))
             print(String(data: data, encoding: .utf8) ?? "")
         } else {

@@ -51,6 +51,20 @@ final actor MockSessionManager: SessionManaging {
     func activeSessions() async -> [SessionInfo] { return active }
 }
 
+/// Capture coordinator that counts performs, for asserting a cancelled
+/// session never begins another capture.
+final actor CountingCoordinator: CaptureCoordinating {
+    private(set) var performCount = 0
+
+    func perform(_ request: CaptureRequest) async throws -> CaptureResult {
+        performCount += 1
+        return CaptureResult(items: [], timestamp: Date())
+    }
+
+    func observeEvents(_ handler: @escaping @Sendable (CaptureEvent) -> Void) async {}
+    func count() -> Int { performCount }
+}
+
 final actor MockAPIClient: SeenAPIClient {
     func health() async throws -> String { return "{}" }
     func config() async throws -> String { return "{}" }
@@ -76,6 +90,55 @@ let apiTests: [TestCase] = [
         try expectEqual(parsed?.method, "POST")
         try expectEqual(parsed?.path, "/capture")
         try expectEqual(parsed?.body, "{\"target\":\"all\"}".data(using: .utf8)!)
+    }),
+    
+    TestCase("HTTPMessage codec - hostile Content-Length and headers are rejected", {
+        /// True when parsing `raw` throws `invalidHeader` (the server maps
+        /// any parser throw to a 400; a trap here would kill the process).
+        func rejectedAsInvalidHeader(_ raw: String) -> Bool {
+            var parser = HTTPParser()
+            parser.append(Data(raw.utf8))
+            do {
+                _ = try parser.parse()
+                return false
+            } catch let error as HTTPParserError {
+                if case .invalidHeader = error { return true }
+                return false
+            } catch {
+                return false
+            }
+        }
+
+        // Negative length used to form an inverted range and crash.
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: -1\r\n\r\n"))
+        // Non-numeric lengths are not silently treated as zero.
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: abc\r\n\r\n"))
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: 12x\r\n\r\n"))
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: +5\r\n\r\n"))
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length:\r\n\r\n"))
+        // Over the 1 MiB body cap, and far past Int range (no overflow).
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n"))
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: 999999999999999999999999999999\r\n\r\n"))
+        // Ambiguous framing: duplicate Content-Length, chunked encoding.
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello!"))
+        try expect(rejectedAsInvalidHeader("POST /capture HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"))
+        // Header line without a colon.
+        try expect(rejectedAsInvalidHeader("GET /health HTTP/1.1\r\nGarbageLine\r\n\r\n"))
+        // Header section over the 64 KiB cap, with and without terminator.
+        let padding = String(repeating: "a", count: 70_000)
+        try expect(rejectedAsInvalidHeader("GET /health HTTP/1.1\r\nX-Pad: \(padding)\r\n\r\n"))
+        try expect(rejectedAsInvalidHeader("GET /health HTTP/1.1\r\nX-Pad: \(padding)"))
+
+        // Boundary values that are merely incomplete must not throw:
+        // exactly at the body cap with no body yet, and a partial body.
+        func parsesAsIncomplete(_ raw: String) throws -> Bool {
+            var parser = HTTPParser()
+            parser.append(Data(raw.utf8))
+            return try parser.parse() == nil
+        }
+        try expect(try parsesAsIncomplete("POST /capture HTTP/1.1\r\nContent-Length: 1048576\r\n\r\n"))
+        try expect(try parsesAsIncomplete("POST /capture HTTP/1.1\r\nContent-Length: 16\r\n\r\n{\"tar"))
+        try expect(try parsesAsIncomplete("GET /health HTTP/1.1\r\nHost: seen\r\n"))
     }),
     
     TestCase("HTTPMessage codec - serialize response", {
@@ -162,6 +225,80 @@ let apiTests: [TestCase] = [
         // is reaped rather than counted.
         let info = try await sessions.start(SessionRequest(interval: 5, duration: 0.05))
         try expect(info.id.uuidString.count > 0)
+    }),
+    
+    TestCase("SessionManager - suspend rejects and ends sessions, resume accepts again", {
+        actor EventStore {
+            var events: [CaptureEvent] = []
+            func add(_ event: CaptureEvent) { events.append(event) }
+            func hasSessionEnded(id: UUID) -> Bool {
+                events.contains { event in
+                    if case .sessionEnded(let endedID) = event { return endedID == id }
+                    return false
+                }
+            }
+        }
+        let store = EventStore()
+        
+        // Default sleep: the session stays active (sleeping between
+        // captures) until suspended.
+        let sessions = SessionManager(coordinator: MockCoordinator(), eventSink: { e in Task { await store.add(e) } })
+        let info = try await sessions.start(SessionRequest(interval: 5, duration: 60))
+        
+        await sessions.suspend()
+        
+        let activeAfterSuspend = await sessions.activeSessions()
+        try expectEqual(activeAfterSuspend.count, 0)
+        
+        // sessionEnded is emitted for the cancelled session.
+        var ended = false
+        for _ in 0..<50 {
+            if await store.hasSessionEnded(id: info.id) { ended = true; break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try expect(ended, "suspend() should emit sessionEnded for active sessions")
+        
+        // Starts are refused while suspended, with the Screen-is-off error.
+        let error = try await expectThrows { _ = try await sessions.start(SessionRequest(interval: 5, duration: 60)) }
+        try expectEqual(error as? SeenError, SeenError.captureFailed("Screen is off"))
+        
+        // Resume accepts starts again.
+        await sessions.resume()
+        let resumed = try await sessions.start(SessionRequest(interval: 5, duration: 60))
+        let activeAfterResume = await sessions.activeSessions()
+        try expect(activeAfterResume.contains { $0.id == resumed.id })
+        await sessions.suspend()
+    }),
+    
+    TestCase("SessionManager - suspended session begins no further captures", {
+        let coordinator = CountingCoordinator()
+        // A sleep that swallows cancellation and returns normally: the loop
+        // can only stop at its own Task.isCancelled checks, so this proves
+        // a cancelled session does not begin another capture.
+        let sessions = SessionManager(
+            coordinator: coordinator,
+            eventSink: { _ in },
+            sleep: { _ in
+                do {
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                } catch {
+                    // Swallow cancellation on purpose (see above).
+                }
+            }
+        )
+        _ = try await sessions.start(SessionRequest(interval: 5, duration: 30))
+        
+        // Let a few captures happen, then suspend.
+        try await Task.sleep(nanoseconds: 150_000_000)
+        await sessions.suspend()
+        
+        // Allow any capture already in flight at suspend time to land,
+        // then the count must be stable: no new capture may begin.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let settled = await coordinator.count()
+        try expect(settled > 0, "precondition: captures ran before suspend")
+        try await Task.sleep(nanoseconds: 250_000_000)
+        try expectEqual(await coordinator.count(), settled)
     }),
     
     TestCase("UDSHTTPServer - end to end", {

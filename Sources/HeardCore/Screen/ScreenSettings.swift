@@ -39,6 +39,13 @@ public struct ScreenSettings: Codable, Equatable {
         modifiers: [.control, .option, .command]
     )
 
+    /// Fallbacks for `defaultHotkey`, in order, when it collides with one of
+    /// Heard's other hotkeys: ⌃⌥⇧S, then ⌃⌥⇧⌘S.
+    public static let fallbackHotkeys: [HotkeyCombo] = [
+        HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift]),
+        HotkeyCombo(keyCode: 1, modifiers: [.control, .option, .shift, .command]),
+    ]
+
     public init(
         enabled: Bool = true,
         hotkey: HotkeyCombo = ScreenSettings.defaultHotkey,
@@ -93,8 +100,8 @@ public final class ScreenSettingsStore: ObservableObject {
 
     private let defaults: UserDefaults
 
-    public static let screenSettingsKey = "screenSettings"
-    public static let legacySuiteName = "com.execsumo.seen"
+    public nonisolated static let screenSettingsKey = "screenSettings"
+    public nonisolated static let legacySuiteName = "com.execsumo.seen"
     /// Carbon modifier flags Seen stored when only one hotkey key was ever set:
     /// controlKey | optionKey | cmdKey = ⌃⌥⌘ (6400).
     static let defaultLegacyCarbonModifiers = 6400
@@ -104,7 +111,8 @@ public final class ScreenSettingsStore: ObservableObject {
     ///   - legacyDefaults: standalone Seen's defaults suite (`com.execsumo.seen`),
     ///     read once for the first-launch import. Never written to.
     ///   - conflictingHotkeys: Heard's other hotkeys (dictation, meeting note);
-    ///     an imported Screen hotkey matching one falls back to Screen's default.
+    ///     a Screen hotkey matching one falls back to the first free entry of
+    ///     `ScreenSettings.defaultHotkey` + `ScreenSettings.fallbackHotkeys`.
     public init(
         defaults: UserDefaults = .standard,
         legacyDefaults: UserDefaults? = UserDefaults(suiteName: ScreenSettingsStore.legacySuiteName),
@@ -154,10 +162,14 @@ public final class ScreenSettingsStore: ObservableObject {
                     }
                 }
             }
+        }
 
-            if conflictingHotkeys.contains(imported.hotkey) {
-                imported.hotkey = ScreenSettings.defaultHotkey
-            }
+        // Runs even without legacy preferences: an existing Heard user may
+        // already have bound the Screen default to another shortcut.
+        if conflictingHotkeys.contains(imported.hotkey) {
+            let candidates = [ScreenSettings.defaultHotkey] + ScreenSettings.fallbackHotkeys
+            imported.hotkey = candidates.first { !conflictingHotkeys.contains($0) }
+                ?? ScreenSettings.defaultHotkey
         }
 
         settings = imported
