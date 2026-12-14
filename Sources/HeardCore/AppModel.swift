@@ -218,8 +218,8 @@ public final class AppModel: ObservableObject {
         // Note hotkey is always active — checks recording state when fired
         model.setupMeetingNoteHotkey()
 
-        // Screen is opt-in: start() is a no-op unless it was enabled (imported
-        // from standalone Seen, or turned on in Settings).
+        // Screen is on by default: start() brings it up unless the user
+        // turned it off in Settings (a saved false persists).
         model.screen.start()
 
         // Defer update check so it doesn't block app startup

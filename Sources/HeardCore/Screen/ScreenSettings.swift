@@ -40,7 +40,7 @@ public struct ScreenSettings: Codable, Equatable {
     )
 
     public init(
-        enabled: Bool = false,
+        enabled: Bool = true,
         hotkey: HotkeyCombo = ScreenSettings.defaultHotkey,
         saveDirectoryPath: String = SeenPaths.defaultSaveDirectory.path,
         output: Output = .both
@@ -56,7 +56,7 @@ public struct ScreenSettings: Codable, Equatable {
     // discarding the whole value.
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         hotkey = try container.decodeIfPresent(HotkeyCombo.self, forKey: .hotkey) ?? Self.defaultHotkey
         saveDirectoryPath = try container.decodeIfPresent(String.self, forKey: .saveDirectoryPath)
             ?? SeenPaths.defaultSaveDirectory.path
@@ -103,14 +103,11 @@ public final class ScreenSettingsStore: ObservableObject {
     ///   - defaults: Heard's defaults, where the JSON value lives.
     ///   - legacyDefaults: standalone Seen's defaults suite (`com.execsumo.seen`),
     ///     read once for the first-launch import. Never written to.
-    ///   - legacyCapturesExist: whether `~/Library/Application Support/Seen/Captures`
-    ///     already exists — on its own it also marks a prior Seen user.
     ///   - conflictingHotkeys: Heard's other hotkeys (dictation, meeting note);
     ///     an imported Screen hotkey matching one falls back to Screen's default.
     public init(
         defaults: UserDefaults = .standard,
         legacyDefaults: UserDefaults? = UserDefaults(suiteName: ScreenSettingsStore.legacySuiteName),
-        legacyCapturesExist: Bool = ScreenSettingsStore.defaultLegacyCapturesExist(),
         conflictingHotkeys: [HotkeyCombo] = []
     ) {
         self.defaults = defaults
@@ -126,9 +123,7 @@ public final class ScreenSettingsStore: ObservableObject {
         let legacyKeys = ["saveDirectoryPath", "hotkeyCode", "hotkeyModifiers", "captureOutput"]
         let hasLegacyPreferences = legacyKeys.contains { legacyDefaults?.object(forKey: $0) != nil }
 
-        if hasLegacyPreferences || legacyCapturesExist {
-            imported.enabled = true
-
+        if hasLegacyPreferences {
             if let legacyDefaults {
                 if let path = legacyDefaults.string(forKey: "saveDirectoryPath"), !path.isEmpty {
                     imported.saveDirectoryPath = path
@@ -190,11 +185,6 @@ public final class ScreenSettingsStore: ObservableObject {
     private func persist() {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         defaults.set(data, forKey: Self.screenSettingsKey)
-    }
-
-    /// Whether the standalone app's captures directory is already on disk.
-    public nonisolated static func defaultLegacyCapturesExist() -> Bool {
-        FileManager.default.fileExists(atPath: SeenPaths.defaultSaveDirectory.path)
     }
 
     /// Converts Carbon modifier flags (what `RegisterEventHotKey` consumes and

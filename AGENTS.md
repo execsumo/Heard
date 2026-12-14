@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Heard is a macOS menu bar app that auto-detects Microsoft Teams meetings, records dual-track audio, and produces on-device transcripts with speaker diarization. It also contains **Screen** — the former standalone Seen app folded in as an opt-in feature that serves screenshots + OCR to coding agents over a local Unix socket. See `spec.md` (Screen section) for the product specification.
+Heard is a macOS menu bar app that auto-detects Microsoft Teams meetings, records dual-track audio, and produces on-device transcripts with speaker diarization. It also contains **Screen** — the former standalone Seen app folded in as a feature that is on by default and serves screenshots + OCR to coding agents over a local Unix socket. See `spec.md` (Screen section) for the product specification.
 
 ## Build & Run
 
@@ -49,7 +49,7 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - Keep the app as a single-process menu bar application.
 - Do not introduce cloud APIs, LLM integrations, or non-English transcription. Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API. Screen serves captures only over a local Unix socket to the user-connected agent, which may forward them to its provider — keep user-facing privacy wording accurate about that.
 - Agent-facing Screen names are stable — do not rename them: CLI `seen`, `seen mcp`, MCP server `seen`, skill `seen`, socket `~/Library/Application Support/Seen/seen.sock`, default captures folder `~/Library/Application Support/Seen/Captures`, env `SEEN_SOCKET`, the `docs/screen/api.md` HTTP API, and all `SessionLimits` caps. The app is Heard; "Seen" survives only in those names and in the legacy-import domain `com.execsumo.seen`.
-- Screen is opt-in and off by default (first-launch legacy import excepted — see spec.md). Disabled means no socket, no hotkey, no sessions, no menu rows. A running standalone Seen owns the socket/hotkey; never take them over.
+- Screen is on by default for everyone (new installs, existing Heard users on upgrade, and former Seen users — see spec.md). It runs a local socket only the current user can reach; captures need Screen Recording permission granted to Heard, so nothing can be captured until that is granted (if it was already granted for meeting titles, captures work immediately). Turning it off in Settings → Screen removes the socket, hotkey, sessions, and menu rows; a saved off setting persists. On first launch, legacy Seen preferences (`com.execsumo.seen`) are still imported once. Disabled means no socket, no hotkey, no sessions, no menu rows. A running standalone Seen owns the socket/hotkey; never take them over.
 - Keep v1 focused on post-meeting transcription. Dictation is v2 placeholder scaffolding.
 - Avoid broad refactors — make targeted changes that deliver the next integration step.
 - The "Simulate Meeting" buttons are intentional for testing without a real Teams call. Keep them.
@@ -72,7 +72,7 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - `Window` scene with id "settings" — opened via `@Environment(\.openWindow)`
 - Library targets `HeardCore` + `SeenKit` (SeenKit must not depend on HeardCore); executables `Heard`, `seen` (from `seen-cli`), and test executables `HeardTests` + `SeenTests`
 - Persistence is JSON files in `~/Library/Application Support/Heard/`, plus Screen settings as one JSON value under the `screenSettings` defaults key. Screen captures and the socket deliberately stay under `~/Library/Application Support/Seen/` (stable agent-facing paths)
-- Screen runs in-process when enabled; the `seen` CLI ships in the bundle at `Contents/Resources/bin/seen` (the skill at `Contents/Resources/seen-skill/SKILL.md`) — never in `Contents/MacOS`
+- Screen runs in-process (on by default); the `seen` CLI ships in the bundle at `Contents/Resources/bin/seen` (the skill at `Contents/Resources/seen-skill/SKILL.md`) — never in `Contents/MacOS`
 - Pipeline stages run sequentially on a background task, one job at a time
 - Meeting detection polls every second via `IOPMCopyAssertionsByProcess()` (2 consecutive hits to start)
 - Audio capture uses `CATapDescription` (app tap) + `AVAudioEngine` (mic)

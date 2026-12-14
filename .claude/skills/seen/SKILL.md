@@ -74,8 +74,10 @@ do other work, then read the new `capture_*` files after `endsAt`.
   `session_limit_exceeded` error; pick a slower interval or shorter duration.
 - `permission_required` → tell the user to enable Screen Recording for Heard
   (System Settings → Privacy & Security); don't retry until they confirm.
-- Connection refused / no socket → the app isn't running or Screen is off:
-  `open -a Heard`, turn on Screen in Settings, then retry `seen health`.
+- Connection refused / no socket → the app isn't running or Screen was
+  turned off in Settings (it is on by default):
+  `open -a Heard`, turn Screen back on in Settings if you turned it off,
+  then retry `seen health`.
 - `target_not_found` → run `seen targets` and use an exact name from it.
 - `unsupported_format` → only `png` and `jpeg` encode. `webp` exists in the API
   enum but macOS ships no WebP encoder, so it always fails; don't retry it.

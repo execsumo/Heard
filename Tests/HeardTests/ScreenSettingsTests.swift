@@ -13,15 +13,15 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
 @MainActor func runScreenSettingsTests() {
     print("\n🖥️ Screen Settings Tests")
 
-    test("Screen is off by default with Seen's defaults") {
+    test("Screen is on by default with Seen's defaults") {
         let (defaults, suite) = ssFreshDefaults(prefix: "screenDefaults")
         defer { defaults.removePersistentDomain(forName: suite) }
         let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyEmpty")
         defer { legacy.removePersistentDomain(forName: legacySuite) }
 
-        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expectEqual(store.settings, ScreenSettings())
-        try expect(!store.settings.enabled)
+        try expect(store.settings.enabled)
         try expectEqual(store.settings.hotkey, ScreenSettings.defaultHotkey)
         try expectEqual(store.settings.saveDirectoryPath, SeenPaths.defaultSaveDirectory.path)
         try expectEqual(store.settings.output, .both)
@@ -29,14 +29,14 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         try expect(defaults.data(forKey: "screenSettings") != nil)
     }
 
-    test("Imports legacy save directory and enables Screen") {
+    test("Imports legacy save directory") {
         let (defaults, suite) = ssFreshDefaults(prefix: "screenImportPath")
         defer { defaults.removePersistentDomain(forName: suite) }
         let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyPath")
         defer { legacy.removePersistentDomain(forName: legacySuite) }
         legacy.set("/tmp/legacy-captures", forKey: "saveDirectoryPath")
 
-        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expect(store.settings.enabled)
         try expectEqual(store.settings.saveDirectoryPath, "/tmp/legacy-captures")
     }
@@ -51,8 +51,8 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
             defer { legacy.removePersistentDomain(forName: legacySuite) }
             legacy.set(raw, forKey: "captureOutput")
 
-            let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
-            try expect(store.settings.enabled, "captureOutput=\(raw) alone should enable Screen")
+            let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
+            try expect(store.settings.enabled)
             try expectEqual(store.settings.output, expected)
         }
     }
@@ -78,7 +78,7 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         legacy.set(2, forKey: "hotkeyCode") // D
         legacy.set(6400, forKey: "hotkeyModifiers")
 
-        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expect(store.settings.enabled)
         try expectEqual(
             store.settings.hotkey,
@@ -93,7 +93,7 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         let (legacyA, legacySuiteA) = ssFreshDefaults(prefix: "screenLegacyCodeOnly")
         defer { legacyA.removePersistentDomain(forName: legacySuiteA) }
         legacyA.set(5, forKey: "hotkeyCode")
-        let storeA = ScreenSettingsStore(defaults: defaultsA, legacyDefaults: legacyA, legacyCapturesExist: false)
+        let storeA = ScreenSettingsStore(defaults: defaultsA, legacyDefaults: legacyA)
         try expectEqual(
             storeA.settings.hotkey,
             HotkeyCombo(keyCode: 5, modifiers: [.control, .option, .command])
@@ -105,23 +105,29 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         let (legacyB, legacySuiteB) = ssFreshDefaults(prefix: "screenLegacyModsOnly")
         defer { legacyB.removePersistentDomain(forName: legacySuiteB) }
         legacyB.set(0x200, forKey: "hotkeyModifiers") // shift only
-        let storeB = ScreenSettingsStore(defaults: defaultsB, legacyDefaults: legacyB, legacyCapturesExist: false)
+        let storeB = ScreenSettingsStore(defaults: defaultsB, legacyDefaults: legacyB)
         try expectEqual(
             storeB.settings.hotkey,
             HotkeyCombo(keyCode: 1, modifiers: [.shift])
         )
     }
 
-    test("Captures folder alone enables Screen") {
-        let (defaults, suite) = ssFreshDefaults(prefix: "screenImportFolder")
+    test("Saved false survives a reload and is not overwritten by a later import") {
+        let (defaults, suite) = ssFreshDefaults(prefix: "screenSavedOff")
         defer { defaults.removePersistentDomain(forName: suite) }
-        let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyFolder")
+        let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacySavedOff")
         defer { legacy.removePersistentDomain(forName: legacySuite) }
 
-        let store = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: true)
-        try expect(store.settings.enabled)
-        try expectEqual(store.settings.saveDirectoryPath, SeenPaths.defaultSaveDirectory.path)
-        try expectEqual(store.settings.hotkey, ScreenSettings.defaultHotkey)
+        let first = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
+        first.setEnabled(false)
+        try expect(!first.settings.enabled)
+
+        // A legacy preference appearing afterwards must not re-enable Screen
+        // or overwrite the saved value: the import already ran on first launch.
+        legacy.set("/tmp/should-not-import", forKey: "saveDirectoryPath")
+        let second = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
+        try expect(!second.settings.enabled)
+        try expectEqual(second.settings.saveDirectoryPath, SeenPaths.defaultSaveDirectory.path)
     }
 
     test("Import runs only once") {
@@ -131,12 +137,12 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         defer { legacy.removePersistentDomain(forName: legacySuite) }
         legacy.set("/tmp/first", forKey: "saveDirectoryPath")
 
-        let first = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let first = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expectEqual(first.settings.saveDirectoryPath, "/tmp/first")
 
         // Changing the legacy suite afterwards must not re-import.
         legacy.set("/tmp/second", forKey: "saveDirectoryPath")
-        let second = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let second = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expectEqual(second.settings.saveDirectoryPath, "/tmp/first")
     }
 
@@ -148,7 +154,7 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         legacy.set("/tmp/legacy", forKey: "saveDirectoryPath")
         legacy.set(6400, forKey: "hotkeyModifiers")
 
-        _ = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        _ = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expectEqual(legacy.string(forKey: "saveDirectoryPath"), "/tmp/legacy")
         try expectEqual(legacy.integer(forKey: "hotkeyModifiers"), 6400)
         try expect(legacy.data(forKey: "screenSettings") == nil)
@@ -166,7 +172,6 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         let store = ScreenSettingsStore(
             defaults: defaults,
             legacyDefaults: legacy,
-            legacyCapturesExist: false,
             conflictingHotkeys: [HotkeyCombo.default]
         )
         try expectEqual(store.settings.hotkey, ScreenSettings.defaultHotkey)
@@ -188,13 +193,13 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
         defer { defaults.removePersistentDomain(forName: suite) }
         let (legacy, legacySuite) = ssFreshDefaults(prefix: "screenLegacyRoundTrip")
         defer { legacy.removePersistentDomain(forName: legacySuite) }
-        let first = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let first = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         first.setEnabled(true)
         first.setHotkey(original.hotkey)
         first.setSaveDirectory(original.saveDirectoryPath)
         first.setOutput(.text)
 
-        let second = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy, legacyCapturesExist: false)
+        let second = ScreenSettingsStore(defaults: defaults, legacyDefaults: legacy)
         try expectEqual(second.settings.enabled, true)
         try expectEqual(second.settings.hotkey, original.hotkey)
         try expectEqual(second.settings.saveDirectoryPath, original.saveDirectoryPath)
@@ -211,11 +216,14 @@ private func ssFreshDefaults(prefix: String) -> (defaults: UserDefaults, suite: 
 
         let empty = try JSONDecoder().decode(ScreenSettings.self, from: Data("{}".utf8))
         try expectEqual(empty, ScreenSettings())
+        try expect(empty.enabled)
 
         let onlyOutput = try JSONDecoder().decode(
             ScreenSettings.self, from: Data(#"{"output":"text"}"#.utf8))
         try expectEqual(onlyOutput.output, .text)
-        try expect(!onlyOutput.enabled)
+        // A missing enabled key decodes to true (on by default); only a
+        // saved false stays false.
+        try expect(onlyOutput.enabled)
 
         // An unrecognised output string also falls back instead of failing.
         let unknown = try JSONDecoder().decode(

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your meetings become usable notes. Heard never uploads your audio or transcripts.</strong><br/>
-  Heard is a quiet macOS menu bar app that notices Teams, Zoom, and Webex calls, captures them automatically, and turns them into clean, speaker-labeled Markdown — <em>fully on-device</em>. It also has an opt-in <a href="#screen-opt-in">Screen</a> feature that gives your coding agent screenshots and on-screen text on demand.
+  Heard is a quiet macOS menu bar app that notices Teams, Zoom, and Webex calls, captures them automatically, and turns them into clean, speaker-labeled Markdown — <em>fully on-device</em>. It also has a <a href="#screen">Screen</a> feature that gives your coding agent screenshots and on-screen text on demand.
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ Heard stays out of the call, does the work locally, and leaves you with files yo
 - **Dual‑track audio** — Heard records the system audio (the people on the call) and your microphone as separate streams, then merges them after transcription. The result is dramatically cleaner than recording a single mixed track.
 - **Custom vocabulary** — Add product names, acronyms, or jargon and they'll come through correctly in both meeting transcripts and dictation.
 - **Dictation, anywhere** — Press a hotkey, speak, and Heard pastes the normalized utterance into whatever app is focused — Notes, Slack, your IDE, anywhere.
-- **Screen (opt-in)** — Give a connected coding agent eyes: screenshots plus OCR text of your screen or one app, on request, over a local socket. Off until you turn it on in Settings → Screen.
+- **Screen** — Give a connected coding agent eyes: screenshots plus OCR text of your screen or one app, on request, over a local socket only your user can reach. On by default; turn it off in Settings → Screen.
 - **In‑meeting notes** — A second hotkey opens a quick composer. Your typed note is timestamped to the moment you started writing it and merged into the transcript chronologically.
 - **Built for macOS** — A native SwiftUI menu bar app with a calm "Paper" palette. No Electron. No tray icon misery.
 
@@ -112,7 +112,7 @@ To update later, on any device: `brew upgrade --cask heard` (or just `brew upgra
 
 **Direct download:** Grab the latest `Heard-x.x.x.dmg` from [GitHub Releases](https://github.com/execsumo/Heard/releases), open it, and drag Heard to `/Applications`.
 
-The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point, used only if you enable Screen. If you installed from the DMG or a source build instead, put it on your PATH yourself with one line — `seen setup` needs `seen` on PATH:
+The cask also puts the `seen` command on your PATH (it ships inside `Heard.app/Contents/Resources/bin/seen`) — that's the Screen CLI/MCP entry point (Screen is on by default; turn it off in Settings → Screen). If you installed from the DMG or a source build instead, put it on your PATH yourself with one line — `seen setup` needs `seen` on PATH:
 
 ```bash
 ln -s /Applications/Heard.app/Contents/Resources/bin/seen /usr/local/bin/seen
@@ -165,14 +165,14 @@ After launching, grant Microphone (always required) and Accessibility (required 
 - **App icon** — Ships a full 16-512 px AppIcon asset set. `bundle.sh` compiles it into `AppIcon.icns`, `Info.plist` references it via `CFBundleIconFile`, and the About tab renders the real bundle icon.
 - **Menu bar icon** — SF Symbols with symbol effects: static `recordingtape` when idle, pulsing/breathing `record.circle` while recording or dictating, iterative `waveform` while processing, `exclamationmark.circle.fill` on error, `person.crop.circle.badge.exclamationmark` when waiting for speaker naming. Icon uses **accent tint** (blue) when actively capturing audio (recording or dictating) and **primary tint** (white/dark gray) otherwise. **Opacity** is 100% when the app is watching or recording, and 50% when paused (phase is dormant, not dictating, and meeting detection is off).
 - **Menu bar dropdown** — 268 px wide Paper-palette panel. Current status card (dark `#2E3338` background when recording/dictating, Paper background otherwise), **Recent Meetings** list (up to 3 completed/failed jobs with click-to-open and right-click to reveal/retry/dismiss), quick actions (start dictation, open transcripts, name speakers, settings, quit), and developer-mode simulate buttons.
-- **Settings window** — 680×500 with **General**, **Recording**, **Dictation**, **Screen**, **Speakers**, **Meetings**, **Advanced**, and **About** tabs. Advanced is hidden until enabled in General; model management lives in Advanced's "Models on Disk" section. The Screen tab (opt-in) holds the enable toggle, Screen Recording grant, hotkey, captures folder, what-to-copy, and the `seen setup` connect card; its rows appear in the menu bar dropdown only while enabled.
+- **Settings window** — 680×500 with **General**, **Recording**, **Dictation**, **Screen**, **Speakers**, **Meetings**, **Advanced**, and **About** tabs. Advanced is hidden until enabled in General; model management lives in Advanced's "Models on Disk" section. The Screen tab holds the enable toggle (on by default; turning it off removes the socket, hotkey, sessions, and menu rows), Screen Recording grant, hotkey, captures folder, what-to-copy, and the `seen setup` connect card; its rows appear in the menu bar dropdown only while enabled.
 - **Name Speakers window** — 560×520 standalone scene with audio-clip playback per candidate, roster-suggestion hints, user-paced save/skip/split/discard actions, and no countdown.
 
-## Screen (opt-in)
+## Screen
 
 Screen gives your coding agent eyes. An MCP-capable agent (Claude Code, Codex, Cursor, Antigravity, others) can ask for a screenshot and the on-screen text, instead of getting stuck where the useful context is visible but not in the terminal. Screen is the former standalone Seen app, folded into Heard; the agent-facing names did not change — the command is still `seen`, the MCP server and skill are still `seen`, and the socket and captures folder are still under `Application Support/Seen`.
 
-Screen is **off by default**. Enable it in **Settings → Screen** and grant **Screen Recording** to Heard. While disabled it serves no socket, registers no hotkey, and runs no sessions. One exception: on first launch, if Heard finds preferences from the standalone Seen app (defaults domain `com.execsumo.seen`) or an existing `~/Library/Application Support/Seen/Captures` folder, it imports them and starts enabled. The import runs once and never modifies the old Seen data.
+Screen is **on by default** for new installs, existing Heard users on upgrade, and former Seen users. It runs a local socket only your user can reach (`~/Library/Application Support/Seen/seen.sock`, mode 0600) — nothing listens on the network. Captures need the **Screen Recording** permission granted to Heard, so nothing can be captured until that is granted (if it was already granted for meeting titles, captures work immediately; a grant given to the standalone Seen app does not transfer). Turn it off in **Settings → Screen**, which removes the socket, hotkey, sessions, and menu rows; a saved off setting persists. On first launch, if Heard finds preferences from the standalone Seen app (defaults domain `com.execsumo.seen`: captures folder, hotkey, what to copy), it imports them once and never modifies the old Seen data.
 
 ### Connect your agent
 

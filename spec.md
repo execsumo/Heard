@@ -4,7 +4,7 @@
 
 Build a macOS menu bar application that automatically detects native meetings (Microsoft Teams, Zoom, Webex), records dual-source audio (app + microphone), transcribes speech on-device using CoreML models on the Apple Neural Engine, identifies speakers via diarization and persistent voice profiles, and outputs clean Markdown transcripts.
 
-Everything runs on-device. There is no cloud dependency, no LLM integration, and no external API — Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM API. The one exception to "nothing leaves the process" is the opt-in **Screen** feature (see its section below): when the user enables it and connects an agent, Heard serves local screen captures to that agent over a local Unix socket. What the connected agent then does with a capture is the agent's behavior, not Heard's. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
+Everything runs on-device. There is no cloud dependency, no LLM integration, and no external API — Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM API. The one exception to "nothing leaves the process" is the **Screen** feature (see its section below): Screen is on by default, it runs a local socket only your user can reach, and when the user connects an agent, Heard serves local screen captures to that agent over that socket. Captures need the Screen Recording permission granted to Heard, so nothing can be captured until that is granted (if it was already granted for meeting titles, captures work immediately). What the connected agent then does with a capture is the agent's behavior, not Heard's. The app is invisible by design — it launches at login, sits in the menu bar, and handles meeting documentation silently.
 
 ---
 
@@ -413,7 +413,7 @@ The implementation exposes these tabs: **General**, **Recording**, **Dictation**
 - Working dictation controls: enable, HUD, push-to-talk, configurable global hotkey, custom formatting commands, and live status.
 
 ### Screen Tab
-- Enable toggle (off by default) with a plain sentence about what connected agents can do, server status (including the standalone-Seen conflict state), Screen Recording permission via the existing permission row, the Screen hotkey, what to copy (both/image/text), and the captures-folder chooser.
+- Enable toggle (on by default; turning it off in Settings → Screen removes the socket, hotkey, sessions, and menu rows) with a plain sentence about what connected agents can do, server status (including the standalone-Seen conflict state), Screen Recording permission via the existing permission row, the Screen hotkey, what to copy (both/image/text), and the captures-folder chooser.
 - A "Connect your agent" card showing `seen setup` with a copy button.
 - Hotkey conflicts are validated across all three hotkeys (dictation, meeting note, Screen).
 
@@ -433,11 +433,11 @@ The implementation exposes these tabs: **General**, **Recording**, **Dictation**
 
 ## Screen
 
-Opt-in screen capture for coding agents, folded in from the standalone Seen app. Heard's name, bundle id (`com.execsumo.heard`), and signing identity are unchanged, so existing macOS grants survive. SeenKit stays a separate module with no dependency on HeardCore; HeardCore depends on SeenKit. Screen runs in the same process when enabled.
+Screen capture for coding agents, folded in from the standalone Seen app. Heard's name, bundle id (`com.execsumo.heard`), and signing identity are unchanged, so existing macOS grants survive. SeenKit stays a separate module with no dependency on HeardCore; HeardCore depends on SeenKit. Screen runs in the same process and is on by default.
 
-**Opt-in and import**
-- Off by default. Disabled means: no socket listener, no hotkey, no sessions, and no Screen rows in the dropdown.
-- Exception, first launch only: if no saved Screen settings exist and either the legacy defaults domain `com.execsumo.seen` contains any of `saveDirectoryPath`, `hotkeyCode`, `hotkeyModifiers`, `captureOutput`, or `~/Library/Application Support/Seen/Captures` exists, import those values and start enabled. The imported settings are saved at once, so the import runs only once, and legacy Seen data is never modified. Legacy hotkey modifiers are Carbon flags (control `0x1000`, option `0x800`, shift `0x200`, command `0x100`) and must be converted to NSEvent flags; a missing half of the `hotkeyCode`/`hotkeyModifiers` pair defaults to keyCode 1 / modifiers 6400. If the imported hotkey equals the dictation or meeting-note hotkey, use the default Screen hotkey (keyCode 1, Control-Option-Command) instead.
+**On by default and import**
+- On by default for new installs, existing Heard users on upgrade, and former Seen users. Screen runs a local socket only the current user can reach (mode `0600`, no network listener); captures need the Screen Recording permission granted to Heard, so nothing can be captured until that is granted (if it was already granted for meeting titles, captures work immediately). Turning it off in Settings → Screen removes the socket, hotkey, sessions, and menu rows. Disabled means: no socket listener, no hotkey, no sessions, and no Screen rows in the dropdown. A saved false stays false, and a missing `enabled` key decodes to true.
+- First-launch import only: if no saved Screen settings exist and the legacy defaults domain `com.execsumo.seen` contains any of `saveDirectoryPath`, `hotkeyCode`, `hotkeyModifiers`, `captureOutput`, import those values. The imported settings are saved at once, so the import runs only once, and legacy Seen data is never modified. Legacy hotkey modifiers are Carbon flags (control `0x1000`, option `0x800`, shift `0x200`, command `0x100`) and must be converted to NSEvent flags; a missing half of the `hotkeyCode`/`hotkeyModifiers` pair defaults to keyCode 1 / modifiers 6400. If the imported hotkey equals the dictation or meeting-note hotkey, use the default Screen hotkey (keyCode 1, Control-Option-Command) instead.
 - Enabling starts the socket server and registers the Screen hotkey through Heard's shared HotkeyManager. Disabling stops the server and hotkey and ends every active watch session. Enable/disable transitions are serialized so rapid toggles end in the last requested state.
 
 **Conflict with standalone Seen**
@@ -471,12 +471,12 @@ Heard never uploads audio, transcripts, or captures, and uses no cloud or LLM AP
 |-----------|-----------|----------|
 | Microphone | Yes | Recording local user's voice |
 | System Audio | Recommended | Capturing the meeting app's audio track |
-| Screen Recording | Optional for core features; required for Screen captures | Screen captures (when Screen is enabled) and window metadata diagnostics; it does not grant System Audio capture |
+| Screen Recording | Optional for core features; required for Screen captures | Screen captures (Screen is on by default) and window metadata diagnostics; it does not grant System Audio capture |
 | Accessibility | Recommended | Teams title/roster reading and dictation text injection |
 
-The app must function with only Microphone permission for core meeting recording and transcription. Screen can be enabled without Screen Recording, but captures fail until the permission is granted; a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
+The app must function with only Microphone permission for core meeting recording and transcription. Screen is on by default and can run without Screen Recording permission, but captures fail until the permission is granted to Heard (if it was already granted for meeting titles, captures work immediately); a Screen Recording grant given to the standalone Seen app does not transfer to Heard. Accessibility enhances functionality but is not required for core meeting recording and transcription.
 
-On first launch, request Microphone permission. Prompt for Screen Recording when the user enables Screen or attempts a Screen feature (its purpose text covers both meeting titles and screenshots the user or their connected agents request), and for Accessibility only when a feature requires it.
+On first launch, request Microphone permission. Prompt for Screen Recording when the user or a connected agent attempts a Screen capture (its purpose text covers both meeting titles and screenshots the user or their connected agents request), and for Accessibility only when a feature requires it.
 
 ---
 
@@ -540,7 +540,7 @@ One app bundle. The bundle also contains the Screen CLI at `Contents/Resources/b
 | `outputDirectory` | String | "~/Documents/Heard/" |
 | `customVocabulary` | [String] | [] |
 | `transcriptionModel` | String | `unified` for new and never-saved settings; saved choices are kept |
-| `screenSettings` | JSON (`ScreenSettings`) | Screen off; default hotkey keyCode 1 with Control-Option-Command; default folder `~/Library/Application Support/Seen/Captures`. Imported once from legacy Seen preferences on first launch when they exist (see Screen) |
+| `screenSettings` | JSON (`ScreenSettings`) | Screen on by default (a saved false persists); default hotkey keyCode 1 with Control-Option-Command; default folder `~/Library/Application Support/Seen/Captures`. Imported once from legacy Seen preferences on first launch when they exist (see Screen) |
 
 These are the core persisted settings. Additional controls for recording, dictation, permissions, model management, speaker management, and tuning are exposed in the settings tabs above.
 
