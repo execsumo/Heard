@@ -19,7 +19,7 @@ Any non-2xx response has body `{"error": {"code": "...", "message": "..."}}`.
 |---|---|
 | `bad_request`, `unsupported_format`, `session_limit_exceeded` | 400 |
 | `permission_required` | 403 |
-| `target_not_found`, `session_not_found` | 404 |
+| `target_not_found`, `session_not_found`, `not_found` (unknown path) | 404 |
 | `capture_failed`, `encoding_failed`, `storage_failed` (+ any unexpected error → `internal`) | 500 |
 
 ## Endpoints
@@ -78,7 +78,7 @@ Body: `{"interval": 10, "duration": 300, "capture": { …CaptureRequest… }}`
 {"id": "UUID", "request": {…}, "startedAt": "…", "endsAt": "…", "captureCount": 0}
 ```
 400 `session_limit_exceeded` if it violates `SessionLimits` (min interval 5 s,
-max duration 30 min, ≤2 concurrent, ≤200 captures/session — compiled-in caps).
+max interval and max duration 30 min, ≤2 concurrent, ≤200 captures/session — compiled-in caps).
 
 ### `GET /sessions`
 ```json
@@ -86,7 +86,8 @@ max duration 30 min, ≤2 concurrent, ≤200 captures/session — compiled-in ca
 ```
 
 ### `DELETE /sessions/{uuid}`
-204 on success; 404 `session_not_found` otherwise.
+204 on success; 404 `session_not_found` for an unknown session; 400
+`bad_request` if the id is not a UUID.
 
 ## MCP tools (`seen mcp`)
 

@@ -24,7 +24,10 @@ public enum SetupError: Error, LocalizedError {
 /// `mcp.json` and Antigravity's `mcp_config.json` use the identical schema, so
 /// one merge covers both — only the path differs.
 public struct SetupMCPJSON {
-    public static func merge(into configPath: URL) throws -> Bool {
+    public static func merge(into path: URL) throws -> Bool {
+        // Write through a symlink (a config kept in a dotfiles repo): the rename
+        // below would otherwise replace the link and leave its target stale.
+        let configPath = path.resolvingSymlinksInPath()
         let fm = FileManager.default
         let dir = configPath.deletingLastPathComponent()
         
@@ -60,11 +63,6 @@ public struct SetupMCPJSON {
             mcpServers = [:]
         }
         
-        let targetSeenConfig: [String: Any] = [
-            "command": "seen",
-            "args": ["mcp"]
-        ]
-        
         if let existingSeen = mcpServers["seen"] as? [String: Any],
            let existingCommand = existingSeen["command"] as? String,
            let existingArgs = existingSeen["args"] as? [String],
@@ -73,7 +71,11 @@ public struct SetupMCPJSON {
             return false
         }
         
-        mcpServers["seen"] = targetSeenConfig
+        // Keep other keys of an existing entry, such as `env` with SEEN_SOCKET.
+        var seenConfig = mcpServers["seen"] as? [String: Any] ?? [:]
+        seenConfig["command"] = "seen"
+        seenConfig["args"] = ["mcp"]
+        mcpServers["seen"] = seenConfig
         jsonDict["mcpServers"] = mcpServers
         
         let outputData = try JSONSerialization.data(withJSONObject: jsonDict, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])

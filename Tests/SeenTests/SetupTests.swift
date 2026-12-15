@@ -55,6 +55,28 @@ let setupTests: [TestCase] = [
         try expectEqual((servers["seen"] as! [String: Any])["args"] as? [String], ["mcp"])
     },
     
+    TestCase("setup mcp json: merge writes through a symlink and keeps other keys of the seen entry") {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: dir) }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let target = dir.appendingPathComponent("dotfiles-mcp.json")
+        let link = dir.appendingPathComponent("mcp.json")
+        try Data("""
+        {"mcpServers": {"seen": {"command": "/old/seen", "args": ["mcp"], "env": {"SEEN_SOCKET": "/tmp/s"}}}}
+        """.utf8).write(to: target)
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        try expectEqual(try SetupMCPJSON.merge(into: link), true)
+
+        try expectEqual(try fm.destinationOfSymbolicLink(atPath: link.path), target.path)
+        let dict = try JSONSerialization.jsonObject(with: Data(contentsOf: target)) as! [String: Any]
+        let seen = (dict["mcpServers"] as! [String: Any])["seen"] as! [String: Any]
+        try expectEqual(seen["command"] as? String, "seen")
+        try expectEqual((seen["env"] as? [String: String])?["SEEN_SOCKET"], "/tmp/s")
+    },
+
     TestCase("setup mcp json: merge does nothing if already identical") {
         let fm = FileManager.default
         let url = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("mcp.json")

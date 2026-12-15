@@ -116,6 +116,20 @@ private final class EventBox: @unchecked Sendable {
 // MARK: - Tests
 
 let coreEngineTests: [TestCase] = [
+    // MARK: OCR
+
+    TestCase("ocr: reading order keeps dense lines apart and reads each left to right") {
+        // Line pitch 0.009 of the image height (18 px at 2000 px), origin at the bottom.
+        let boxes = [
+            CGRect(x: 0.10, y: 0.491, width: 0.2, height: 0.007), // line 2
+            CGRect(x: 0.50, y: 0.482, width: 0.2, height: 0.007), // line 3
+            CGRect(x: 0.80, y: 0.500, width: 0.1, height: 0.007), // line 1, right
+            CGRect(x: 0.05, y: 0.501, width: 0.2, height: 0.007), // line 1, left
+        ]
+        try expectEqual(VisionTextRecognizer.readingOrder(of: boxes), [3, 2, 0, 1])
+        try expectEqual(VisionTextRecognizer.readingOrder(of: []), [])
+    },
+
     // MARK: Coordinator
 
     TestCase("coordinator: .image output leaves text nil and skips OCR") {

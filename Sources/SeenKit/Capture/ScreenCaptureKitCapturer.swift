@@ -79,6 +79,10 @@ public final class ScreenCaptureKitCapturer: ScreenCapturing {
             return [try await captureDisplay(display)]
 
         case .app(let name):
+            // An empty query is a substring of every name: it would capture all windows.
+            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw SeenError.badRequest("app name must not be empty")
+            }
             let matches = content.windows.filter { isCapturableWindow($0) && matchesApp($0, name) }
             guard !matches.isEmpty else {
                 throw SeenError.targetNotFound(name)

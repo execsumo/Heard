@@ -116,6 +116,9 @@ struct Capture: AsyncParsableCommand {
         var req = CaptureRequest()
         req.target = try CaptureRequest.Target.from(app: app, display: display, window: window)
         
+        if imageOnly && ocrOnly {
+            throw ValidationError("Use only one of --image-only and --ocr-only.")
+        }
         if imageOnly { req.output = .image }
         else if ocrOnly { req.output = .text }
         else { req.output = .both }
@@ -227,6 +230,8 @@ struct Open: AsyncParsableCommand {
             print("Error: could not read the save directory from the server config")
             throw ExitCode.failure
         }
+        // The folder is otherwise only created by the first capture.
+        try? FileManager.default.createDirectory(atPath: c.saveDirectoryPath, withIntermediateDirectories: true)
         guard FileManager.default.fileExists(atPath: c.saveDirectoryPath) else {
             print("Error: save directory does not exist: \(c.saveDirectoryPath)")
             throw ExitCode.failure
@@ -351,7 +356,7 @@ enum SetupRunner {
                 // message is a heuristic; if it ever stops matching we fall
                 // through and surface their own text rather than guessing.
                 if result.output.lowercased().contains("already exists") {
-                    return .alreadyCurrent("MCP: already registered with \(harness.displayName)")
+                    return .alreadyCurrent("MCP: \(harness.displayName) already has a server named seen. If it does not run `seen mcp`, remove it and run setup again.")
                 }
                 return .failed("MCP: \(executable) exited \(result.status)\n      \(result.output)")
             } catch {

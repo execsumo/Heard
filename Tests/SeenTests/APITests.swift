@@ -212,9 +212,6 @@ let apiTests: [TestCase] = [
     
     TestCase("SessionManager - expired sessions don't count against the cap", {
         let coordinator = MockCoordinator()
-        // Default sleep: after its first capture the loop sleeps a full
-        // interval, so expired sessions linger in the map — exactly the
-        // window start()'s reap has to cover.
         let sessions = SessionManager(coordinator: coordinator, eventSink: { _ in })
         
         _ = try await sessions.start(SessionRequest(interval: 5, duration: 0.05))
@@ -222,11 +219,22 @@ let apiTests: [TestCase] = [
         try await Task.sleep(nanoseconds: 200_000_000) // both durations elapsed
         
         // The cap is 2; a third start must succeed because the expired pair
-        // is reaped rather than counted.
+        // has ended or is reaped, rather than counted.
         let info = try await sessions.start(SessionRequest(interval: 5, duration: 0.05))
         try expect(info.id.uuidString.count > 0)
     }),
     
+    TestCase("SessionManager - a session ends at its duration, not at the next interval", {
+        let sessions = SessionManager(coordinator: MockCoordinator(), eventSink: { _ in })
+        _ = try await sessions.start(SessionRequest(interval: 1800, duration: 0.05))
+        // Poll: well under the interval, generous for a loaded CI machine.
+        for _ in 0..<50 {
+            if await sessions.activeSessions().isEmpty { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw ExpectationFailure(message: "session outlived its duration", file: #filePath, line: #line)
+    }),
+
     TestCase("SessionManager - suspend rejects and ends sessions, resume accepts again", {
         actor EventStore {
             var events: [CaptureEvent] = []

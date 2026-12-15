@@ -49,6 +49,12 @@ public enum SessionLimits {
             throw SeenError.sessionLimitExceeded(
                 "interval \(request.interval)s is below the minimum of \(Int(minInterval))s")
         }
+        // An interval past the longest session is never useful, and a huge one
+        // (1e21) overflows `Duration.seconds`, which traps and ends the app.
+        guard request.interval <= maxDuration else {
+            throw SeenError.sessionLimitExceeded(
+                "interval \(request.interval)s exceeds the maximum of \(Int(maxDuration))s")
+        }
         guard request.duration > 0 else {
             throw SeenError.sessionLimitExceeded("duration must be positive")
         }

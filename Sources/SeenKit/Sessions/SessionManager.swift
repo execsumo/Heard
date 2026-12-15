@@ -34,10 +34,10 @@ public actor SessionManager: SessionManaging {
         
         let now = Date()
         
-        // Reap sessions whose duration has already elapsed: their loops clean
-        // themselves up within one interval, but they must not count against
-        // the concurrency cap in the meantime.
+        // Reap sessions whose duration has already elapsed: a capture still
+        // running past the end must not count against the concurrency cap.
         for (id, state) in sessions where state.info.endsAt <= now {
+            state.task?.cancel()
             removeSession(id: id)
         }
         
@@ -138,11 +138,16 @@ public actor SessionManager: SessionManaging {
                 }
             }
             
+            // Never sleep past the end: the session would stay listed as
+            // active, and the menu would keep saying an agent is capturing.
+            let remaining = endsAt.timeIntervalSinceNow
+            guard remaining > 0 else { break }
             do {
-                try await sleepFn(request.interval)
+                try await sleepFn(min(request.interval, remaining))
             } catch {
                 break // Cancelled
             }
+            if request.interval >= remaining { break }
         }
         
         removeSession(id: id)

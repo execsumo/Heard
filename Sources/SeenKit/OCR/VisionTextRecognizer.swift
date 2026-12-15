@@ -11,10 +11,6 @@ import Vision
 /// full-resolution image, so callers should OCR *before* any downscaling.
 public final class VisionTextRecognizer: TextRecognizing {
 
-    /// Vertical tolerance (in normalized units) below which two observations are
-    /// considered to share a line and are ordered only by their horizontal position.
-    private static let lineGroupingTolerance: CGFloat = 0.01
-
     /// Creates a recognizer configured for accurate, language-corrected OCR.
     public init() {}
 
@@ -44,16 +40,7 @@ public final class VisionTextRecognizer: TextRecognizing {
             return nil
         }
 
-        // Vision's bounding box is normalized with the origin at the lower-left,
-        // so "top" is the largest Y. Sort top-to-bottom, breaking ties left-to-right.
-        let ordered = observations.sorted { lhs, rhs in
-            let leftTop = lhs.boundingBox.minY
-            let rightTop = rhs.boundingBox.minY
-            if abs(leftTop - rightTop) > Self.lineGroupingTolerance {
-                return leftTop > rightTop
-            }
-            return lhs.boundingBox.minX < rhs.boundingBox.minX
-        }
+        let ordered = Self.readingOrder(of: observations.map(\.boundingBox)).map { observations[$0] }
 
         let lines = ordered.compactMap { observation -> String? in
             guard let candidate = observation.topCandidates(1).first else { return nil }
@@ -62,5 +49,23 @@ public final class VisionTextRecognizer: TextRecognizing {
         }
 
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// Indices of `boxes` in reading order: lines top-to-bottom, then left-to-right
+    /// within a line. Boxes use Vision's coordinates (origin at the lower-left).
+    /// A box joins the current line when its center is within half a text height of
+    /// the line's first box, so closely spaced lines of small text stay separate.
+    public static func readingOrder(of boxes: [CGRect]) -> [Int] {
+        let topToBottom = boxes.indices.sorted { boxes[$0].midY > boxes[$1].midY }
+        var lines: [[Int]] = []
+        for index in topToBottom {
+            if let first = lines.last?.first,
+               boxes[first].midY - boxes[index].midY < min(boxes[first].height, boxes[index].height) / 2 {
+                lines[lines.count - 1].append(index)
+            } else {
+                lines.append([index])
+            }
+        }
+        return lines.flatMap { line in line.sorted { boxes[$0].minX < boxes[$1].minX } }
     }
 }

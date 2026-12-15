@@ -47,7 +47,9 @@ public struct SetupSkill {
         throw ResolutionError.skillNotFound(bundlePath.path, dummyDev.path)
     }
     
-    public static func installSkill(sourceURL: URL, destURL: URL) throws -> Bool {
+    public static func installSkill(sourceURL: URL, destURL path: URL) throws -> Bool {
+        // Write through a symlink instead of replacing it, as in SetupMCPJSON.
+        let destURL = path.resolvingSymlinksInPath()
         let fm = FileManager.default
         let dir = destURL.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)

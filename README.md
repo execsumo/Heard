@@ -184,7 +184,7 @@ seen health   # is Heard running with Screen on, and is the permission granted?
 seen setup    # configure every agent harness found on this machine
 ```
 
-`seen setup` registers the `seen` MCP server and installs the `seen` skill (it teaches the agent when to look at your screen) for each harness it finds. Name one to do just that one — `seen setup claude`, `seen setup codex`, `seen setup cursor`, `seen setup antigravity` — and use `--project`, `--mcp-only`, `--skill-only`, `--yes`, or `--skill-dest <dir>` to narrow it. Re-running a completed setup is a no-op. Existing agent config that calls `seen mcp` keeps working unchanged. The full API contract is in [`docs/screen/api.md`](./docs/screen/api.md): server, CLI, and MCP shim all conform to it.
+`seen setup` registers the `seen` MCP server and installs the `seen` skill (it teaches the agent when to look at your screen) for each harness it finds. Cursor has no skills directory, so it gets the server only. Name one to do just that one — `seen setup claude`, `seen setup codex`, `seen setup cursor`, `seen setup antigravity` — and use `--project`, `--mcp-only`, `--skill-only`, `--yes`, or `--skill-dest <dir>` to narrow it. Re-running a completed setup is a no-op. Existing agent config that calls `seen mcp` keeps working unchanged. The full API contract is in [`docs/screen/api.md`](./docs/screen/api.md): server, CLI, and MCP shim all conform to it.
 
 ### Capture things yourself
 

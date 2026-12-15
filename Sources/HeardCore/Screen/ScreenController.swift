@@ -123,14 +123,8 @@ public final class ScreenController: ObservableObject {
 
     public func updateHotkey(_ hotkey: HotkeyCombo) {
         settingsStore.setHotkey(hotkey)
-        let manager = ensureHotkeyManager()
-        manager.updateHotkey(hotkey)
-        // updateHotkey only re-registers when the old registration was
-        // active; if that registration had failed, activate() here is what
-        // registers the new combo while Screen is running.
-        if serverStatus == .running {
-            manager.activate()
-        }
+        // Re-registers while Screen is running, including after a failed registration.
+        ensureHotkeyManager().updateHotkey(hotkey)
     }
 
     public func updateSaveDirectory(_ path: String) {

@@ -64,6 +64,8 @@ let domainTests: [TestCase] = [
             SessionRequest(interval: 10, duration: 31 * 60),    // duration above maximum
             SessionRequest(interval: 5, duration: 30 * 60),     // 361 captures > 200 cap
             SessionRequest(interval: 10, duration: 0),          // non-positive duration
+            SessionRequest(interval: 31 * 60, duration: 60),    // interval above maximum
+            SessionRequest(interval: 1e21, duration: 60),       // would overflow Duration.seconds
         ] {
             let error = try await expectThrows { try SessionLimits.validate(request) }
             try expect(error is SeenError, "expected SeenError, got \(error)")
