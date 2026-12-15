@@ -411,6 +411,8 @@ The implementation exposes these tabs: **General**, **Recording**, **Dictation**
 
 ### Dictation Tab
 - Working dictation controls: enable, HUD, push-to-talk, configurable global hotkey, custom formatting commands, and live status.
+- Engine readiness row (shown while dictation is on): Not downloaded, Downloading, or Ready; a failure shows its message with Retry.
+- A hotkey that could not be registered shows a warning in the menu bar and in Settings.
 
 ### Screen Tab
 - Enable toggle (on by default; turning it off in Settings → Screen removes the socket, hotkey, sessions, and menu rows) with a plain sentence about what connected agents can do, server status (including the standalone-Seen conflict state), Screen Recording permission via the existing permission row, the Screen hotkey, what to copy (both/image/text), and the captures-folder chooser.

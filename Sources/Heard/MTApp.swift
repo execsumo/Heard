@@ -72,11 +72,15 @@ private struct MenuBarIcon: View {
         } else if model.isDictating {
             Circle().fill(.red).frame(width: 5, height: 5)
                 .offset(x: 1, y: -1)
+        } else if model.dictationManager.state == .loading {
+            DictationIconBadge(kind: .preparing)
         } else if screen.settingsStore.settings.enabled && !screen.sessions.isEmpty {
-            // Distinct from Heard's circular badges, and only reached when no
-            // Heard badge above applies — an agent watch never hides them.
+            // Below Heard's live badges, but above the dictation error: that one
+            // stays until dismissed and must not hide that an agent is watching.
             Rectangle().fill(.blue).frame(width: 5, height: 5)
                 .offset(x: 1, y: -1)
+        } else if model.dictationError != nil {
+            DictationIconBadge(kind: .error)
         } else {
             EmptyView()
         }
