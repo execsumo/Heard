@@ -192,6 +192,11 @@ public final class ModelDownloadManager: ObservableObject {
                         await manager.cleanup()
                     } else {
                         let fluidVersion: AsrModelVersion = selectedVersion == .v3 ? .v3 : .v2
+                        // Dictation uses these same files. Let its download finish first rather than writing
+                        // the same cache directory twice; the load below then reads the cache, or retries.
+                        if let attempt = dictationAttempt, attempt.engine == selectedVersion.dictationEngine {
+                            try? await attempt.task.value
+                        }
                         let _ = try await AsrModels.loadFromCache(version: fluidVersion) { [weak self] progress in
                             Task { @MainActor [weak self] in
                                 self?.downloadProgress[.batchParakeet] = progress.fractionCompleted

@@ -781,7 +781,13 @@ public var filteredSpeakers: [SpeakerProfile] {
     }
 
     public func setTranscriptionModel(_ version: TranscriptionModel) {
+        let previousEngine = settingsStore.settings.transcriptionModel.dictationEngine
         settingsStore.settings.transcriptionModel = version
+        // A start still waiting on the old engine cannot finish. Cancel it here too, so the next press
+        // starts dictation instead of clearing the stale attempt.
+        if dictationStartPending, previousEngine != version.dictationEngine {
+            cancelPendingDictationStart()
+        }
         // Propagate to managers so the next start/download uses the right version
         dictationManager.modelVersion = version
         downloadManager.transcriptionModel = version
