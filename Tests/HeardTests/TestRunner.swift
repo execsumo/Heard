@@ -3097,6 +3097,7 @@ struct TestRunner {
         runSegmentDeduplicatorTests()
         runSystemMemoryTests()
         runPermissionCenterTests()
+        runScreenSettingsTests()
         runTextInjectorTests()
         runAppAudioHealthTests()
         runTranscriptLibraryTests()

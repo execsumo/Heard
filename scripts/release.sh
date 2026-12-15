@@ -72,8 +72,15 @@ echo "==> Bumping version: $CURRENT → $VERSION (build $CURRENT_BUILD → $NEW_
 /usr/libexec/PlistBuddy -c "Set CFBundleShortVersionString $VERSION" Info.plist
 /usr/libexec/PlistBuddy -c "Set CFBundleVersion $NEW_BUILD" Info.plist
 
+# Bump Seen.version to match (seen CLI / MCP report it; CI enforces equality).
+sed -i '' -E "s/public static let version = \"[^\"]*\"/public static let version = \"${VERSION}\"/" Sources/SeenKit/Domain/Seen.swift
+if ! grep -qF "public static let version = \"${VERSION}\"" Sources/SeenKit/Domain/Seen.swift; then
+    echo "ERROR: Failed to bump Seen.version in Sources/SeenKit/Domain/Seen.swift"
+    exit 1
+fi
+
 # Commit, tag, push
-git add Info.plist
+git add Info.plist Sources/SeenKit/Domain/Seen.swift
 git commit -m "Release v${VERSION}"
 git tag "v${VERSION}"
 

@@ -736,6 +736,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case recording
     case dictation
+    case screen
     case speakers
     case meetings
     case advanced
@@ -748,6 +749,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "General"
         case .recording: return "Recording"
         case .dictation: return "Dictation"
+        case .screen: return "Screen"
         case .speakers: return "Speakers"
         case .meetings: return "Meetings"
         case .advanced: return "Advanced"
@@ -760,6 +762,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "gearshape"
         case .recording: return "record.circle"
         case .dictation: return "mic.badge.plus"
+        case .screen: return "camera.viewfinder"
         case .speakers: return "person.3"
         case .meetings: return "doc.text.magnifyingglass"
         case .advanced: return "cpu"

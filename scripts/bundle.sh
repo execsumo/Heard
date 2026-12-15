@@ -62,19 +62,30 @@ echo "==> Cleaning previous build artifacts..."
 swift package clean --package-path "$REPO_ROOT"
 
 echo "==> Building $APP_NAME ($BUILD_CONFIG)..."
+# Two invocations, not `--product A --product B`: SwiftPM's --product is
+# last-wins, so passing it twice would silently build only the second product.
 if [[ "$BUILD_CONFIG" == "release" ]]; then
     # --product Heard: a bare `swift build` also builds HeardTests, whose
     # @testable import HeardCore fails to compile in release mode (testability
     # isn't enabled), which previously broke every release build silently.
     swift build -c release --product "$APP_NAME" --package-path "$REPO_ROOT"
+    swift build -c release --product seen --package-path "$REPO_ROOT"
     BINARY="$REPO_ROOT/.build/release/$APP_NAME"
+    CLI_BINARY="$REPO_ROOT/.build/release/seen"
 else
     swift build --package-path "$REPO_ROOT"
+    swift build --product seen --package-path "$REPO_ROOT"
     BINARY="$REPO_ROOT/.build/debug/$APP_NAME"
+    CLI_BINARY="$REPO_ROOT/.build/debug/seen"
 fi
 
 if [[ ! -f "$BINARY" ]]; then
     echo "ERROR: Binary not found at $BINARY"
+    exit 1
+fi
+
+if [[ ! -f "$CLI_BINARY" ]]; then
+    echo "ERROR: CLI binary not found at $CLI_BINARY"
     exit 1
 fi
 
@@ -85,6 +96,28 @@ mkdir -p "$APP_BUNDLE/Contents/Resources"
 
 # Copy binary
 cp "$BINARY" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+
+# The `seen` CLI goes in Resources/bin, NOT Contents/MacOS, and the skill in
+# Resources/seen-skill. `seen mcp` is the MCP transport, so an install without
+# the CLI cannot serve agents at all.
+mkdir -p "$APP_BUNDLE/Contents/Resources/bin"
+mkdir -p "$APP_BUNDLE/Contents/Resources/seen-skill"
+cp "$CLI_BINARY" "$APP_BUNDLE/Contents/Resources/bin/seen"
+cp "$REPO_ROOT/.claude/skills/seen/SKILL.md" "$APP_BUNDLE/Contents/Resources/seen-skill/SKILL.md"
+
+# Fail loudly if any payload isn't byte-identical to what we just built.
+if ! cmp -s "$BINARY" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"; then
+    echo "ERROR: $APP_BUNDLE/Contents/MacOS/$APP_NAME is not the $APP_NAME binary."
+    exit 1
+fi
+if ! cmp -s "$CLI_BINARY" "$APP_BUNDLE/Contents/Resources/bin/seen"; then
+    echo "ERROR: $APP_BUNDLE/Contents/Resources/bin/seen is not the seen CLI binary."
+    exit 1
+fi
+if ! cmp -s "$REPO_ROOT/.claude/skills/seen/SKILL.md" "$APP_BUNDLE/Contents/Resources/seen-skill/SKILL.md"; then
+    echo "ERROR: $APP_BUNDLE/Contents/Resources/seen-skill/SKILL.md is not the correct skill file."
+    exit 1
+fi
 
 # Copy Info.plist
 cp "$REPO_ROOT/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
@@ -141,17 +174,28 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
             "$APP_BUNDLE"
     }
     if [[ "$SIGN_IDENTITY" == Developer\ ID\ Application:* ]]; then
+        # Sign the nested CLI first, inside-out, so the outer signature seals a
+        # signed binary. The CLI gets hardened runtime + timestamp for
+        # Developer ID but not Heard's audio entitlement.
+        codesign --force --options runtime --timestamp \
+            --sign "$SIGN_IDENTITY" \
+            "$APP_BUNDLE/Contents/Resources/bin/seen"
         sign_bundle --options runtime --timestamp
     else
+        codesign --force \
+            --sign "$SIGN_IDENTITY" \
+            "$APP_BUNDLE/Contents/Resources/bin/seen"
         sign_bundle
     fi
     echo "==> Verifying signature..."
     codesign --verify --verbose "$APP_BUNDLE"
+    codesign --verify --strict "$APP_BUNDLE/Contents/Resources/bin/seen"
     echo "    If macOS rejects a permission, inspect its System Settings entry first."
     echo "    A signing change can require re-adding Heard; do not reset unrelated grants."
 else
     # Ad-hoc sign so macOS will run it locally
     echo "==> Ad-hoc signing (no 'Dev Cert' found)..."
+    codesign --force --sign - "$APP_BUNDLE/Contents/Resources/bin/seen"
     codesign --force --sign - \
         --entitlements "$REPO_ROOT/Heard.entitlements" \
         "$APP_BUNDLE"

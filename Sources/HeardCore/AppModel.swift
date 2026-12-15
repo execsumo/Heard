@@ -53,6 +53,7 @@ public final class AppModel: ObservableObject {
     public let dictationManager: DictationManager
     public var hotkeyManager: HotkeyManager! = nil
     public var meetingNoteHotkeyManager: HotkeyManager! = nil
+    public let screen: ScreenController
     public let updateChecker: UpdateChecker
 
     private var cancellables = Set<AnyCancellable>()
@@ -234,6 +235,10 @@ public final class AppModel: ObservableObject {
         // Note hotkey is always active — checks recording state when fired
         model.setupMeetingNoteHotkey()
 
+        // Screen is on by default: start() brings it up unless the user
+        // turned it off in Settings (a saved false persists).
+        model.screen.start()
+
         // Defer update check so it doesn't block app startup
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
@@ -263,6 +268,10 @@ public final class AppModel: ObservableObject {
         self.downloadManager = downloadManager
         self.dictationManager = dictationManager
         self.updateChecker = updateChecker
+        self.screen = ScreenController(conflictingHotkeys: [
+            settingsStore.settings.dictationHotkey,
+            settingsStore.settings.meetingNoteHotkey,
+        ])
         queueStore.onPersistenceFailure = { [weak self] error in
             self?.errorMessage = "Could not save the processing queue: \(error.localizedDescription)"
             self?.phase = .error
@@ -333,6 +342,9 @@ public final class AppModel: ObservableObject {
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
         updateChecker.objectWillChange
+            .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        screen.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
@@ -440,7 +452,10 @@ public final class AppModel: ObservableObject {
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finalizeActiveRecordingForTermination() }
+            MainActor.assumeIsolated {
+                self?.finalizeActiveRecordingForTermination()
+                self?.screen.stopForTermination()
+            }
         }
     }
 

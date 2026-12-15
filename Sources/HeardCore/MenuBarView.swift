@@ -122,6 +122,8 @@ public struct MenuBarView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
 
+            ScreenMenuSection(controller: model.screen, permissionCenter: model.permissionCenter)
+
             // Recent Transcripts — rendered directly (no ScrollView) so the
             // section expands to show all rows naturally, matching the approach
             // used for action rows above. recentTranscripts is already capped at 3.

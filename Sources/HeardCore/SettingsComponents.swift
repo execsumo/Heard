@@ -252,7 +252,7 @@ struct AboutBadge: View {
 struct HotkeyRecorderView: View {
     let onCommit: (HotkeyCombo) -> Void
     let onCancel: () -> Void
-    var conflictingHotkey: HotkeyCombo? = nil
+    var conflictingHotkeys: [HotkeyCombo] = []
 
     @State private var captured: HotkeyCombo? = nil
     @State private var monitorToken: Any? = nil
@@ -268,7 +268,7 @@ enum ValidationKind { case noModifier, forbidden, singleModifier, heardConflict 
                 .font(HeardFont.headlineLG)
                 .foregroundStyle(HeardTheme.Terminal.ink)
 
-            Text("Press the key combination you want to use for dictation.")
+            Text("Press the key combination you want to use.")
                 .font(HeardFont.body)
                 .foregroundStyle(HeardTheme.Terminal.mute)
                 .multilineTextAlignment(.center)
@@ -354,7 +354,7 @@ enum ValidationKind { case noModifier, forbidden, singleModifier, heardConflict 
         let modCount = modifiers.filter { flags.contains($0) }.count
         if modCount == 0 && !isFunctionKeyCode(combo.keyCode) { return .noModifier }
         if isForbiddenCombo(combo) { return .forbidden }
-        if let other = conflictingHotkey, combo == other { return .heardConflict }
+        if conflictingHotkeys.contains(combo) { return .heardConflict }
         if modCount == 1 && !isFunctionKeyCode(combo.keyCode) { return .singleModifier }
         return nil
     }

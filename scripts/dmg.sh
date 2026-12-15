@@ -87,6 +87,18 @@ echo "==> Verifying hardened runtime..."
 codesign --display --verbose=4 "$APP_BUNDLE" 2>&1 | grep -E "(flags|runtime|Authority)" || true
 codesign --verify --deep --strict "$APP_BUNDLE"
 
+echo "==> Verifying bundled seen CLI..."
+CLI_PATH="$APP_BUNDLE/Contents/Resources/bin/seen"
+if [[ ! -f "$CLI_PATH" ]]; then
+    echo "ERROR: Bundled seen CLI not found at $CLI_PATH"
+    exit 1
+fi
+if [[ ! -x "$CLI_PATH" ]]; then
+    echo "ERROR: Bundled seen CLI is not executable: $CLI_PATH"
+    exit 1
+fi
+codesign --verify --strict "$CLI_PATH"
+
 # ── 2. Notarize the .app
 # notarytool requires a zip, pkg, or dmg — bare .app bundles are rejected.
 # Zip the app, submit the zip, then staple the .app directly.

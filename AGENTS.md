@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Heard is a macOS menu bar app that auto-detects Microsoft Teams meetings, records dual-track audio, and produces on-device transcripts with speaker diarization. See `spec.md` for the full product specification.
+Heard is a macOS menu bar app that auto-detects Microsoft Teams meetings, records dual-track audio, and produces on-device transcripts with speaker diarization. It also contains **Screen** — the former standalone Seen app folded in as a feature that is on by default and serves screenshots + OCR to coding agents over a local Unix socket. See `spec.md` (Screen section) for the product specification.
 
 ## Build & Run
 
@@ -22,6 +22,10 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - `Sources/Heard/MTApp.swift` — App entry point
 - `Sources/HeardCore/AppModel.swift` — Central state orchestration
 - `Sources/HeardCore/Services.swift` — Detection, recording, pipeline, permissions
+- `Sources/HeardCore/Screen/` — Screen integration: `ScreenController` (composition root), `ScreenSettingsStore` (incl. legacy Seen import), settings/menu UI
+- `Sources/SeenKit/` — Screen engine (capture, OCR, imaging, storage, coordinator, sessions, server, push, setup). Separate module, no dependency on HeardCore; HeardCore depends on it
+- `Sources/seen-cli/` — `seen` CLI + `seen mcp` stdio shim (product `seen`)
+- `docs/screen/api.md` — Screen HTTP/MCP/CLI contract. **Normative**: server, CLI, and MCP shim conform to it; change the doc first
 - UI: `Sources/HeardCore/MenuBarView.swift`, `SettingsView.swift`, `SettingsTabs.swift`, `SettingsComponents.swift`, `SpeakerNamingView.swift`, `TranscriptLibraryView.swift`, `DictationHUD.swift`, and `MeetingNoteComposer.swift` (all under `Sources/HeardCore/`)
 - `Sources/HeardCore/CoreModels.swift` — Data types
 - `Sources/HeardCore/Stores.swift` — Persistence layer
@@ -32,7 +36,8 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - `Heard.entitlements` — Entitlements (audio input only, no sandbox)
 - `scripts/bundle.sh` — Build script for .app bundle
 - `scripts/dmg.sh` — Distribution pipeline: release build → sign → notarize → staple → DMG → SHA256 (called by CI, not directly)
-- `scripts/release.sh` — **Use this to ship a release.** Bumps `Info.plist` version, commits, tags `v<version>`, and pushes — triggering the CI release pipeline. Usage: `./scripts/release.sh 0.3.0`. Requires being on `main` with a clean tree. Notarization in CI needs `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` secrets set in GitHub Actions.
+- `scripts/release.sh` — **Use this to ship a release.** Bumps `Info.plist` version and `Seen.version` (`Sources/SeenKit/Domain/Seen.swift`) together, commits, tags `v<version>`, and pushes — triggering the CI release pipeline. Usage: `./scripts/release.sh 0.3.0`. Requires being on `main` with a clean tree. Notarization in CI needs `APPLE_API_KEY`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER_ID` secrets set in GitHub Actions (signing additionally needs `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, and `APPLE_DEVELOPER_ID`).
+- `scripts/check-versions.sh` — Fails unless `Info.plist` `CFBundleShortVersionString` equals `Seen.version` (runs on Linux and macOS; CI enforces it)
 - `.github/workflows/ci.yml` — CI: build + test on all pushes; release bundle + GitHub Release upload on tag push
 
 ## Working Rules
@@ -42,7 +47,9 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 - Update `handoff.md` after substantial implementation work.
 - Prefer the real macOS-native path (IOKit, CoreAudio, CoreML) over cross-platform abstractions.
 - Keep the app as a single-process menu bar application.
-- Do not introduce cloud APIs, LLM integrations, or non-English transcription.
+- Do not introduce cloud APIs, LLM integrations, or non-English transcription. Heard never uploads audio, transcripts, or captures and uses no cloud or LLM API. Screen serves captures only over a local Unix socket to the user-connected agent, which may forward them to its provider — keep user-facing privacy wording accurate about that.
+- Agent-facing Screen names are stable — do not rename them: CLI `seen`, `seen mcp`, MCP server `seen`, skill `seen`, socket `~/Library/Application Support/Seen/seen.sock`, default captures folder `~/Library/Application Support/Seen/Captures`, env `SEEN_SOCKET`, the `docs/screen/api.md` HTTP API, and all `SessionLimits` caps. The app is Heard; "Seen" survives only in those names and in the legacy-import domain `com.execsumo.seen`.
+- Screen is on by default for everyone (new installs, existing Heard users on upgrade, and former Seen users — see spec.md). It runs a local socket only the current user can reach; captures need Screen Recording permission granted to Heard, so nothing can be captured until that is granted (if it was already granted for meeting titles, captures work immediately). Turning it off in Settings → Screen removes the socket, hotkey, sessions, and menu rows; a saved off setting persists. On first launch, legacy Seen preferences (`com.execsumo.seen`) are still imported once. Disabled means no socket, no hotkey, no sessions, no menu rows. A running standalone Seen owns the socket/hotkey; never take them over.
 - Keep v1 focused on post-meeting transcription. Dictation is v2 placeholder scaffolding.
 - Avoid broad refactors — make targeted changes that deliver the next integration step.
 - The "Simulate Meeting" buttons are intentional for testing without a real Teams call. Keep them.
@@ -63,8 +70,9 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 
 - `MenuBarExtra` with `.window` style — renders SwiftUI views in a floating panel
 - `Window` scene with id "settings" — opened via `@Environment(\.openWindow)`
-- Library target `HeardCore` + executable `Heard` + test executable `HeardTests`
-- All persistence is JSON files in `~/Library/Application Support/Heard/`
+- Library targets `HeardCore` + `SeenKit` (SeenKit must not depend on HeardCore); executables `Heard`, `seen` (from `seen-cli`), and test executables `HeardTests` + `SeenTests`
+- Persistence is JSON files in `~/Library/Application Support/Heard/`, plus Screen settings as one JSON value under the `screenSettings` defaults key. Screen captures and the socket deliberately stay under `~/Library/Application Support/Seen/` (stable agent-facing paths)
+- Screen runs in-process (on by default); the `seen` CLI ships in the bundle at `Contents/Resources/bin/seen` (the skill at `Contents/Resources/seen-skill/SKILL.md`) — never in `Contents/MacOS`
 - Pipeline stages run sequentially on a background task, one job at a time
 - Meeting detection polls every second via `IOPMCopyAssertionsByProcess()` (2 consecutive hits to start)
 - Audio capture uses `CATapDescription` (app tap) + `AVAudioEngine` (mic)
@@ -72,7 +80,8 @@ No Xcode project — this is a Swift Package Manager executable. macOS 15.0+ req
 ## Testing
 
 ```bash
-swift run HeardTests        # run the test suite
+swift run HeardTests        # run the Heard test suite
+swift run SeenTests         # run the SeenKit test suite (no Screen Recording permission needed)
 ```
 
 Manual testing:
@@ -85,6 +94,7 @@ Manual testing:
 - Running via `swift run` attributes mic permission to the terminal app, not Heard. Use the .app bundle for proper permissions.
 - The `.window` MenuBarExtra panel has a max height — keep the dropdown content compact
 - FluidAudio dependency is declared but models aren't available as CoreML yet
+- A running standalone Seen (`com.execsumo.seen`) owns the Screen socket and hotkey; Heard reports a conflict and starts Screen when Seen quits. Screen Recording grants are per app — Seen's grant does not cover Heard
 - The worktree is at `.claude/worktrees/` — run commands from the worktree dir, not the main repo
 
 ## Expectations For Future Sessions
